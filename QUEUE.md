@@ -81,6 +81,28 @@ Handover ("HARRY1 CLOSE-OUT").
 
 ## User Feedback Pending
 
+0. **2026-11-20 → 27 — HANDOVER WAVE (user, three new asks, jumps the
+   queue):** (1) **"add in BOTH notes and books, among the long-press/left-
+   click options, an option to read from here — not just the way it is
+   currently implemented"** — on Android "long-press/left-click options" =
+   the row/card context menus; the current read-from affordances are only
+   the editor's hidden long-press-on-Speak and read-along's tap-a-paragraph;
+   the user wants an explicit Read-from-here item in the note-row menu AND
+   the book-card menu/sheet (and in text-selection surfaces where sensible).
+   (2) **"another to speak from caret in edit notes… see what
+   speechnotes-iOS does"** — make caret-speak a discoverable option in the
+   editor (today it is only the undocumented long-press on the Speak
+   button); research the iOS editor's play-from-caret affordance first and
+   mirror it. (3) **"verify that ebooks/mobi/azw3/fb2, etc and pptx/slides
+   are rendered the way they are in speechnotes-iOS — it does a good job and
+   it's based on speechnotes-linux"** — a rendering-parity VERIFICATION wave:
+   the BOOK-F1 doc reader (mobi/azw3/fb2/rtf/html/txt) and the slides
+   reader (pptx/odp) driven on Waydroid and compared against the iOS
+   behavior; the sibling repos (speechnotes-iOS, speechnotes-linux) are the
+   references. NOTE: BOOK-F1's own device pass is STILL PENDING with its
+   calibre test-corpus checklist (see In Flight) — fold both into one
+   device wave. Queue as **READFROM-1, CARET-1, FMT-VERIFY-1**, after the
+   in-flight SEL-2 is finished (uncommitted code in the tree comes first).
 0. **2026-11-20 — CONTEXT MENUS / COPY-PASTE AUDIT (user):** the user pasted
    the Linux app's assessment (GTK right-click menus are speak-only; no
    copy/cut/paste anywhere) and asked **"this is for linux but what is
@@ -107,7 +129,8 @@ Handover ("HARRY1 CLOSE-OUT").
    gesture accepts every button) has no Android analogue — Compose
    Card(onClick) only fires on primary taps. User said **start** → A1 shipped
    as **Unit SEL-1** the same day (see Completed Units, Waydroid-verified
-   end-to-end). Remaining, in order: A2 read-along copy (SEL-2), A4 notes
+   end-to-end). Remaining, in order: ~~A2 read-along copy (SEL-2)~~ SHIPPED
+   (SEL-1 same-day, SEL-2 closed 2026-11-28 — see Completed Units), A4 notes
    menu Delete+Share (MENU-1), A5 book long-press + Add-a-goal (BOOK-1), A3
    PDF copy chapter text (PDF-COPY), A6 EPUB long-press-copy device verify
    (EPUB-VERIFY).
@@ -353,6 +376,18 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 **Release: v0.1.0 (prerelease)** — tag + notes + x86_64/arm64 release APKs.
 
 ## In Flight / Last Push
+
+- **NEXT UNIT: READFROM-1** — "Read from here" in the note-row long-press
+  menu (NotesListScreen.kt) AND the book-card menu/detail sheet
+  (BooksScreen.kt): an explicit action that starts narration immediately
+  (note: from its saved position; book: narrateFromSpot/chapter start per
+  iOS) — not just the hidden gestures (editor long-press-Speak, read-along
+  tap-a-paragraph). Then CARET-1 (discoverable speak-from-caret, research
+  the iOS editor's play-from-caret affordance first), then FMT-VERIFY-1
+  (doc/slides rendering-parity wave, folds in the still-pending BOOK-F1
+  device pass — one device wave), then the standing audit queue: MENU-1,
+  BOOK-1, PDF-COPY, EPUB-VERIFY. (Order per the 2026-11-20→27 user
+  handover; SEL-2 below is DONE.)
 
 - **2026-11-19 — Units NANO-1 + NANO-2: nano-edge-tts, the app's 6th engine
   — DONE, Waydroid-verified end-to-end (440/440 green, both split APKs
@@ -1451,6 +1486,21 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-11-28 HANDOVER (Unit SEL-2 device pass — DONE, unit closes with
+  this commit).** Next unit: **READFROM-1** (see In Flight for the exact
+  ask), then CARET-1, FMT-VERIFY-1, then MENU-1 / BOOK-1 / PDF-COPY /
+  EPUB-VERIFY. Device left: notes list (backed out of the editor), the nano
+  scratch note intact (84 chars, 16 words — restored and verified after the
+  paste-proof), readAlongEnabled ON (as found), nothing playing, Nano Edge
+  engine selected + Ready. Waydroid session RUNNING at the close (read the
+  IP from `waydroid status`; this session it died once mid-pass and a
+  restart + adbkey copy re-authorized adb cleanly — the key copy route
+  works without the manual Allow tap). **Tooling:** /tmp/sn_ui.py (tap /
+  long / dump / shot / clearlog; desc-resolved taps with exact-first
+  matching — see the SEL-2 Completed entry for the substring-match trap).
+  **Host RAM is tight (7.5G, ~1.6G free at session start): the user asked
+  to keep gradle constrained — flock /tmp/sn-gradle.lock, --no-daemon,
+  -Xmx1200m, in-process Kotlin; check `free -h` first.**
 - **2026-11-19 HANDOVER (Units NANO-1 + NANO-2 — nano-edge-tts in, device
   pass DONE).** The unit is committed on branch `nano-edge-tts` (off
   `book-formats`; do NOT merge before `book-formats` itself clears its
@@ -1698,6 +1748,51 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-28 — Unit SEL-2: read-along passages are selectable — Copy out
+  of the read-along — DONE (code built+verified 2026-11-20 at 440/440 green
+  with both split APKs, installed on Waydroid; the device pass was
+  completed 2026-11-28 — this commit closes it).** Audit gap A2 (User
+  Feedback Pending, 2026-11-20): read-along rows were plain clickable Text
+  — tap-a-paragraph spoke but nothing could be copied. Change:
+  ReadAlongScreen's paragraph loop is wrapped in ONE SelectionContainer —
+  long-press starts a selection + Copy/Select-all toolbar, while the
+  per-paragraph tap keeps its speak-from-here (the container only claims
+  long-press and handle drags, never the plain tap).
+  **Device pass evidence (Waydroid, landscape 1920×1041, Nano Edge):**
+  - **The 2026-11-20 open item (1) RESOLVED — the rail Play button was
+    NEVER broken.** One deliberate tap on the rail play cluster (the exact
+    spot the old pass found silent) fired the full pipeline: logcat
+    NanoEdgeEngine constructed on demand → GENERATING → SPEAKING,
+    `91 tokens → 5.7s audio in 0.73s (rtf 0.14)`, AudioTrack ready
+    rate=24000. The old pass's silence was a stale tap-coordinate artifact,
+    not a P0-feel bug — no unit filed.
+  - **Open item (2) RESOLVED** — the rail eye's content-desc answered the
+    pref state directly: `Read-along on` at session start (the 2026-11-20
+    pass had left it ON).
+  - **Tap-a-paragraph regression HOLDS** — mid-speech tap on the paragraph
+    fired `SpeechPlayer: playFrom char 0/84 (requested 0)` (session
+    restarted sentence-snapped at that paragraph; SPEAKING → IDLE →
+    GENERATING): the tap coexists with the SelectionContainer exactly as
+    designed.
+  - **Long-press → selection + Copy/Select-all toolbar** — screenshots
+    (selection handles + the floating toolbar over the read-along text).
+  - **Clipboard round-trip PROVEN at both scales** — word-selection Copy →
+    exit read-along → editor Paste delivered the selected word into the
+    note text; then Select all → Copy → exit → Paste delivered the ENTIRE
+    paragraph (84 chars) in place of the paste-target word — the passage
+    verifiably left the read-along surface. Note text restored to the
+    original 84 chars afterwards (verified by a11y dump; word count back to
+    16); the first_line_heading note was never touched this session.
+  - **Device state left:** readAlongEnabled pref ON (as found — exits turn
+    it off by design, re-flipped at close), the nano scratch note intact,
+    nothing playing. readAlong pref exits + re-entry mid-pass also
+    re-confirmed: exiting freezes nothing, speech keeps its state.
+  - Session tooling note: the UI-automation helper lives at /tmp/sn_ui.py
+    (regenerate if /tmp wipes); its `taptext` matches EXACT desc/text
+    first, then word-boundary — a plain-substring first match once tapped
+    "Minimize playback rail" when asked for "Play" (the rail-minimization
+    flip-flopping this session came from that, now fixed).
 
 - **2026-11-20 — Unit SEL-1: the markdown preview is selectable — Copy out
   of the reading view — DONE (440/440 green, both split APKs built,

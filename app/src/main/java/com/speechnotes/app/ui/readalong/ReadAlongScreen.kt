@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -151,27 +152,37 @@ fun ReadAlongScreen(
         ) {
             val scale = themeState.previewTextScale
             val context = LocalContext.current
-            for ((start, line) in paragraphs) {
-                val annotated = annotated(line, start, range)
-                Text(
-                    text = annotated,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontSize = (17 * scale).sp,
-                    lineHeight = (26 * scale * themeState.readerLineSpacing.toFloat()).sp,
-                    // Tap-a-paragraph-to-speak (iOS ReadAlongView): the tap
-                    // restarts the CURRENT session's text sentence-snapped at
-                    // this paragraph, keeping the note/book identity — the
-                    // book's auto-advance chain stays armed.
-                    modifier = Modifier
-                        .onGloballyPositioned { coords ->
-                            geometry[start] =
-                                coords.positionInParent().y.toInt() to coords.size.height
-                        }
-                        .clickable {
-                            Haptics.tap(context)
-                            vm.player.playFromCurrent(start)
-                        },
-                )
+            // SEL-2: the read-along rows were the last reading surface nothing
+            // could be copied out of (the 2026-11-20 audit, gap A2) —
+            // tap-a-paragraph spoke, but the passages sat outside any
+            // SelectionContainer, so long-press did nothing. Wrapping the
+            // paragraphs in ONE container puts selection + Copy on long-press
+            // (a passage can finally leave the surface), while the
+            // per-paragraph tap keeps its speak-from-here: the container only
+            // claims long-press and handle drags, never the plain tap.
+            SelectionContainer {
+                for ((start, line) in paragraphs) {
+                    val annotated = annotated(line, start, range)
+                    Text(
+                        text = annotated,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontSize = (17 * scale).sp,
+                        lineHeight = (26 * scale * themeState.readerLineSpacing.toFloat()).sp,
+                        // Tap-a-paragraph-to-speak (iOS ReadAlongView): the tap
+                        // restarts the CURRENT session's text sentence-snapped at
+                        // this paragraph, keeping the note/book identity — the
+                        // book's auto-advance chain stays armed.
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                geometry[start] =
+                                    coords.positionInParent().y.toInt() to coords.size.height
+                            }
+                            .clickable {
+                                Haptics.tap(context)
+                                vm.player.playFromCurrent(start)
+                            },
+                    )
+                }
             }
         }
     }
