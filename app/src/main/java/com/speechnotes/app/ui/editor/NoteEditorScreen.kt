@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -812,6 +813,57 @@ fun NoteEditorScreen(
                                 text = { Text("Share…") },
                                 leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
                                 onClick = { showOverflow = false; showShareMenu = true },
+                            )
+                            // CARET-1: the caret-speak gesture (long-press on
+                            // Speak) made discoverable — iOS NoteEditorView's
+                            // ⋯ menu "Play from caret" (way #1 of its
+                            // start-from-point set) mirrored. The entry is
+                            // ALWAYS here: a menu item that appears and
+                            // disappears reads as "the option is missing"
+                            // (the 2026-11-23 device report iOS fixed);
+                            // disabled-with-a-reason beats hidden. The caret
+                            // is a DRAFT offset and the speech text is the
+                            // stripped draft when rendering is on — the draft
+                            // position upper-bounds its position in the
+                            // stripped text, and the player snaps to the
+                            // sentence boundary anyway, so min(offset, len-1)
+                            // is the whole mapping. Divergences from iOS,
+                            // recorded: Android's editor opens with the caret
+                            // at the note's END (selectionUTF16 initialized
+                            // length..length — the R3 gesture's pre-existing
+                            // source), so iOS's "tap into the note first"
+                            // reason never fires here and the item is live
+                            // from the start (it speaks the sentence at the
+                            // end); the >40 guard runs on the string actually
+                            // played (render-aware) instead of the raw draft's.
+                            val caretOffset =
+                                selectionUTF16?.first
+                                    ?: draft.selection.start.coerceAtMost(draft.text.length)
+                            val caretSpeechText = computeSpeechText(draft.text, rendersForSpeech)
+                            val caretUnavailableReason = when {
+                                playerState != SpeechState.IDLE ->
+                                    "Play from caret (stop playback first)"
+                                caretOffset <= 0 -> "Play from caret (the caret is at the top)"
+                                caretSpeechText.length <= 40 ->
+                                    "Play from caret (add a little more text first)"
+                                else -> null
+                            }
+                            DropdownMenuItem(
+                                text = { Text(caretUnavailableReason ?: "Play from caret") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.PlayCircle, contentDescription = null)
+                                },
+                                enabled = caretUnavailableReason == null,
+                                onClick = {
+                                    showOverflow = false
+                                    com.speechnotes.app.ui.theme.Haptics.tap(vm.context)
+                                    vm.player.playFrom(
+                                        caretSpeechText,
+                                        caretOffset.coerceAtMost(caretSpeechText.length - 1),
+                                        noteId = note?.id,
+                                        noteTitle = note?.title,
+                                    )
+                                },
                             )
                             DropdownMenuItem(
                                 text = { Text("Delete note") },

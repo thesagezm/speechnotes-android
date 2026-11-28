@@ -377,18 +377,17 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
-- **NEXT UNIT: CARET-1** — "another to speak from caret in edit notes… see
-  what speechnotes-iOS does": today caret-speak is only the undocumented
-  long-press on the editor's Speak button (`vm.player.playFrom(...)` with
-  the caret offset, NoteEditorScreen.kt around the Speak button at :1834).
-  Research the iOS editor's play-from-caret affordance FIRST
-  (`~/code/speechnotes-ios`, the note editor view) and mirror it as a
-  discoverable option; record divergences. Then FMT-VERIFY-1 (doc/slides
-  rendering-parity wave, folds in the still-pending BOOK-F1 device pass —
-  one device wave), then the standing audit queue: MENU-1, BOOK-1,
-  PDF-COPY, EPUB-VERIFY, and the new SELECTION-READFROM follow-up (below).
-  (READFROM-1 is DONE — see Completed Units; order per the 2026-11-20→27
-  user handover.)
+- **NEXT UNIT: FMT-VERIFY-1** — the rendering-parity VERIFICATION wave (the
+  third ask of the 2026-11-20→27 handover): drive the BOOK-F1 doc reader
+  (mobi/azw3/fb2/rtf/html/txt) and the slides reader (pptx/odp) on Waydroid
+  and compare against iOS behavior (`~/code/speechnotes-ios` is the
+  reference, speechnotes-linux(-rust) the formatting source); fold in the
+  still-pending BOOK-F1 device pass (its calibre test-corpus recipe + full
+  checklist are in the BOOK-F1 In-Flight entry — the corpus under
+  /tmp/sn-bookf1/ is GONE, regenerate with calibre). One device wave; fix
+  divergences as their own units. Then the standing audit queue: MENU-1,
+  BOOK-1, PDF-COPY, EPUB-VERIFY, SELECTION-READFROM. (READFROM-1 and
+  CARET-1 are DONE — see Completed Units.)
 
 - **QUEUED FOLLOW-UP (from the READFROM-1 session): SELECTION-READFROM —
   the EPUB/DOC WebView selection menu has no "Read from here".** Android's
@@ -1496,20 +1495,28 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
-- **2026-11-28 HANDOVER #2 (Unit READFROM-1 — code + device pass + commit
-  DONE).** Next unit: **CARET-1** (see In Flight for the exact ask), then
-  FMT-VERIFY-1, then MENU-1 / BOOK-1 / PDF-COPY / EPUB-VERIFY /
-  SELECTION-READFROM. Device left: notes list, nano scratch note intact,
-  readAlongEnabled ON (as found, "Read-along on" verified), nothing
-  playing, Nano Edge engine selected + Ready, Think Faster left paused at
-  chapter 8 chars=8120/31200 (its next bookmark), Ulysses audiobook at its
-  own saved Chapter 15 spot. Waydroid session left RUNNING at
-  192.168.240.112 (read the IP from `waydroid status`; adb authorized
-  automatically — the adbkey copy route, no manual tap). Tooling:
-  /tmp/sn_ui.py intact (the taptext substring trap is documented in the
-  SEL-2 Completed entry). RAM discipline unchanged: flock
-  /tmp/sn-gradle.lock, --no-daemon, -Xmx1200m, in-process Kotlin; check
-  `free -h` first.
+- **2026-11-28 HANDOVER #3 (Units READFROM-1 + CARET-1 — code + device
+  passes + commits DONE).** Next unit: **FMT-VERIFY-1** (see In Flight for
+  the ask + the BOOK-F1 corpus recipe pointer), then MENU-1 / BOOK-1 /
+  PDF-COPY / EPUB-VERIFY / SELECTION-READFROM. Device left: the note
+  editor in EDIT mode with the rail expanded (back out to the list as
+  needed), nano scratch note intact (86 chars, 16 words), readAlongEnabled
+  ON (as found, "Read-along on" verified at close), nothing playing,
+  Nano Edge engine selected + Ready, Think Faster's chapter-8 bookmark at
+  chars=8120/31200, Ulysses audiobook at its own saved Chapter 15 spot.
+  Waydroid session left RUNNING at 192.168.240.112 (read the IP from
+  `waydroid status`; adb authorized automatically — the adbkey copy route,
+  no manual tap; the session died ONCE this session and a plain restart +
+  connect recovered it). Tooling: /tmp/sn_ui.py intact (the taptext
+  substring trap is documented in the SEL-2 Completed entry; CARET-1 added
+  the editor-in-preview trap — a body tap toggles the immersive chrome,
+  hide/recover by back + reopen). Editor CARET-1 facts for future passes:
+  the editor opens in PREVIEW mode when renderMarkdown is on; the overflow
+  menu is at "More actions" (1889,77); the ⋯ "Play from caret" item
+  verified in all four states (fresh-open enabled, mid-caret enabled,
+  disabled-with-reason during playback, long-press regression). RAM
+  discipline unchanged: flock /tmp/sn-gradle.lock, --no-daemon, -Xmx1200m,
+  in-process Kotlin; check `free -h` first.
 
 - **2026-11-28 HANDOVER (Unit SEL-2 device pass — DONE, unit closes with
   this commit).** Next unit: **READFROM-1** (see In Flight for the exact
@@ -1773,6 +1780,51 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-28 — Unit CARET-1: "Play from caret" in the editor's ⋯ menu —
+  the caret-speak gesture made discoverable — DONE (440/440 green; both
+  split APKs built; Waydroid-verified).** User ask (2026-11-20→27
+  handover): "another to speak from caret in edit notes… see what
+  speechnotes-iOS does." Until now caret-speak was only the undocumented
+  long-press on the editor's Speak button (the R3 gesture).
+  **iOS reference (NoteEditorView.swift, ~/code/speechnotes-ios):** the ⋯
+  menu carries "Play from caret" (play.circle) — ALWAYS present (the entry
+  used to be conditional and users read its absence as "the option is
+  missing" — the 2026-11-23 device report); when it cannot run it renders
+  DISABLED with the reason as the label ("stop playback first" / "tap into
+  the note first" / "the caret is at the top" / "add a little more text
+  first"); when live it calls `player.playFrom(speechText, at: caret,
+  note:)` with the caret mapped by min(offset, len-1) — the player snaps
+  to the sentence boundary anyway. Android change (NoteEditorScreen.kt,
+  overflow menu between Share… and Delete note): the same item mirroring
+  that pattern — enabled iff IDLE && caret > 0 && speech text > 40 chars,
+  disabled-with-reason otherwise, click → Haptics.tap + playFrom with the
+  same caret source the R3 long-press gesture uses
+  (selectionUTF16?.first ?: draft.selection.start).
+  **Recorded divergences (in the code comment):** (1) Android's editor
+  opens with the caret at the note's END (selectionUTF16 initialized
+  length..length — the R3 gesture's pre-existing source), so iOS's "tap
+  into the note first" never fires here and the item is live from the
+  start; (2) the >40 guard runs on the string actually played
+  (render-aware computeSpeechText) instead of the raw draft's; (3) with
+  readAlongEnabled ON the editor swaps to the read-along surface during
+  playback (the ⋯ menu is unreachable then), so the "(stop playback
+  first)" state is only visible with the pref OFF — iOS keeps its toolbar.
+  **Device evidence (Waydroid, landscape, Nano Edge, pref restored ON at
+  close):** menu shows Share… → Play from caret → Delete note (screenshot);
+  fresh-open (preview caret at end) → tap → `playFrom char 40/84
+  (requested 83)` — clamp to 83 (len−1) then sentence-snap to 40, the
+  exact iOS math — GENERATING → SPEAKING → natural IDLE; mid-note caret
+  (edit mode, tap at char ~55) → tap → `playFrom char 40/84 (requested
+  55)`; during active playback the item renders DIMMED as "Play from caret
+  (stop playback first)" (screenshot); the long-press-on-Speak gesture
+  regression HOLDS (same primitive: `playFrom char 40/84 (requested 55)`).
+  Session notes: the editor opens in PREVIEW mode when renderMarkdown is
+  on (showPreview init), and in preview a body tap toggles the immersive
+  chrome (top bar hides, rail collapses) — automation artifact, recovered
+  by back + reopen; the Waydroid adb path dropped once mid-pass (session
+  died) and a session restart + adb connect re-authorized cleanly (the
+  documented key-copy route, no manual tap).
 
 - **2026-11-28 — Unit READFROM-1: "Read from here" in the notes row menu and
   the book detail sheet — DONE (Waydroid-verified end-to-end; 440/440 green;
