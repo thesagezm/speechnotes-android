@@ -918,7 +918,14 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
                     }
                     target.length() > 0
                 }.getOrElse {
-                    LogStore.error("BookImport: copy failed for $uri — ${it::class.simpleName}: ${it.message}")
+                    // The stack, not just the class name: this path NPE'd on
+                    // the Waydroid downloads provider's raw: URIs and the
+                    // one-liner couldn't say whether the fault is ours or the
+                    // platform's (FMT-VERIFY-1 finding).
+                    LogStore.error(
+                        "BookImport: copy failed for $uri — ${it::class.simpleName}: ${it.message}\n" +
+                            it.stackTraceToString().lineSequence().take(12).joinToString("\n"),
+                    )
                     false
                 }
             }
@@ -1666,8 +1673,10 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
             else -> if (com.speechnotes.app.logic.DocFamily.isDocumentExtension(book.format)) {
                 // Headless doc formats: the parsed BookDoc's chapters ARE the
                 // speech units — the same plain-XHTML extract the reader
-                // renders, cached through the ordinary bookSpeechTextFile.
-                val cached = com.speechnotes.app.logic.AppFiles.bookSpeechTextFile(book.id, chapterIndex)
+                // renders, cached through the contract-versioned doc cache
+                // (v2 = fragment-wrapped extraction; v1 caches held
+                // first-paragraph truncations).
+                val cached = com.speechnotes.app.logic.AppFiles.bookDocSpeechTextFile(book.id, chapterIndex)
                 if (cached.isFile && cached.length() > 0) return@withContext cached.readText()
                 val served = servedDoc(book.id) ?: return@withContext null
                 val chapter = served.doc.chapters.getOrNull(chapterIndex) ?: return@withContext null

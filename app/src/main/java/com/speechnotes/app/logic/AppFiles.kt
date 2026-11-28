@@ -74,6 +74,16 @@ object AppFiles {
     fun bookManifestFile(id: String): File = File(bookDirectory(id), "manifest.json")
     fun bookSpeechTextFile(id: String, chapterIndex: Int): File =
         File(File(bookDirectory(id), "text"), "%04d.txt".format(chapterIndex))
+
+    /**
+     * The headless-doc (DocFamily) chapter speech cache, contract-versioned:
+     * v2 = XhtmlText wraps multi-root fragments before the SAX parse
+     * (FMT-VERIFY-1 — v1 caches hold first-paragraph truncations and must
+     * stop matching; PDF OCR caches, which cost minutes to rebuild, are
+     * deliberately NOT versioned and stay where they are).
+     */
+    fun bookDocSpeechTextFile(id: String, chapterIndex: Int): File =
+        File(File(bookDirectory(id), "text"), "doc-v2-%04d.txt".format(chapterIndex))
     fun bookSpeechOffsetsFile(id: String, chapterIndex: Int): File =
         File(File(bookDirectory(id), "text"), "%04d.pages.json".format(chapterIndex))
 

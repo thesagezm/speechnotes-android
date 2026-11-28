@@ -70,9 +70,26 @@ object XhtmlText {
         return out.toString()
     }
 
+    /**
+     * SAX requires ONE root element. The headless-format parsers hand their
+     * chapters over as XHTML FRAGMENTS — `<p>…</p><p>…</p>`, several roots —
+     * and the parse died at the second one, truncating every doc book's
+     * speech to its first paragraph (FMT-VERIFY-1, Waydroid: the RTF diary
+     * spoke only "January 4"; the mobi's 256-char chapter spoke 78). The
+     * reader never saw this — the WebView serves the fragment through
+     * ServedBookDoc.chapterPage's wrapper — so only the speech path broke.
+     * A payload that doesn't declare itself a document gets the same
+     * wrapper before the parse; declared documents parse untouched.
+     */
+    private fun asParseableDocument(xhtml: String): String {
+        val head = xhtml.trimStart().take(64).lowercase()
+        return if (head.startsWith("<?xml") || head.startsWith("<!doctype")) xhtml
+        else "<html><body>\n$xhtml\n</body></html>"
+    }
+
     /** Full-fidelity extraction: plain text PLUS whether the parse completed. */
     fun extract(xhtml: String): Pair<String, Boolean> {
-        val prepared = replacingNamedEntities(xhtml)
+        val prepared = replacingNamedEntities(asParseableDocument(xhtml))
         val delegate = Delegate()
         val completed = try {
             val factory = javax.xml.parsers.SAXParserFactory.newInstance()

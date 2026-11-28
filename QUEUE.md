@@ -377,13 +377,32 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
-- **NEXT UNIT: finish the FMT-VERIFY-1 wave** — remaining device items:
-  azw3 spot-check (same Mobi parser as mobi), the file-picker TXT import
-  (DocFamily Txt; BookDrop routes .txt to a note by design — verified), the
-  notes-EPUB (docx) full-text speech pass on the FMT-2 build, then the
-  wave close-out. FMT-3 is QUEUED (below). After the wave: the standing
+- **FMT-VERIFY-1 wave: COMPLETE (2026-11-29).** All 11 corpus files driven
+  on Waydroid end-to-end (BookDrop receive → shelf card → reader → speech),
+  both extraction bugs the wave found fixed as their own units (FMT-1,
+  commit 1998c0a; FMT-2, the commit this entry ships in), 447/447 green.
+  Per-format passes: pptx + odp (deck: Cover → Slide render → Contents jump
+  → speech 118+34 chars → natural end), mobi, azw3, fb2, rtf, html, htmlz,
+  txt (BookDrop routes .txt to a NOTE by design — verified; the file picker
+  routes it to a DocFamily TXT BOOK — verified: "gutenberg-style" TXT · 4
+  chapters card, reader renders, ch1 speaks 338 chars — pre-FMT-2 bare TXT
+  text would have spoken NOTHING, a no-root fragment), docx (normalized
+  EPUB renders + speaks full text: 799 chars across 7 chunks). Divergences
+  recorded below; FMT-3 + FILE-PICKER-1 queued below. Next: the standing
   audit queue MENU-1, BOOK-1, PDF-COPY, EPUB-VERIFY, SELECTION-READFROM.
   (READFROM-1, CARET-1, FMT-1 and FMT-2 are DONE — see Completed Units.)
+
+- **QUEUED: FILE-PICKER-1 — intermittent NPE in the file-picker import's
+  copy path (found by the FMT-VERIFY-1 wave).** Two early picker imports
+  (gutenberg-style.txt, the-road.epub) failed with "BookImport: copy failed
+  for content://com.android.providers.downloads.documents/document/raw%3A… —
+  NullPointerException: null"; three consecutive attempts on the
+  stack-logging build succeeded (both files import cleanly: epub → EPUB
+  card, txt → TXT book card). The failure log now carries a 12-line stack
+  (SpeechnotesViewModel's copy-failure getOrElse, shipped with FMT-2), so
+  the next occurrence self-classifies platform-vs-ours in logcat/the Logs
+  screen — no speculative fix. Disposition: watch on any future picker
+  pass; if it recurs, read the stack and fix as this unit.
 
 - **QUEUED: FMT-3 — mobi chapterization mis-anchors on TOC-carrying books**
   (found by the FMT-VERIFY-1 wave): calibre txt→mobi of a book whose source
@@ -418,15 +437,6 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   single-surface flow; iOS renders headless docs through foliate-js
   paginated — same content, different chrome (recorded BOOK-F1 design
   divergence, keep).
-
-- **QUEUED FOLLOW-UP (from the READFROM-1 session): SELECTION-READFROM —
-  the EPUB/DOC WebView selection menu has no "Read from here".** Android's
-  system action mode over the reader's text selection only offers
-  Copy/Share; adding a "Read from here" item needs a custom action mode +
-  a reader.js bridge handler (pass the selection's start offset through
-  AndroidReaderBridge → narrateFromSpot). It is the one iOS selection
-  surface Android still lacks (iOS BookWebView.swift:655 has the item).
-  Own small unit after the audit queue's device items.
 
 - **2026-11-19 — Units NANO-1 + NANO-2: nano-edge-tts, the app's 6th engine
   — DONE, Waydroid-verified end-to-end (440/440 green, both split APKs
@@ -1525,6 +1535,30 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-11-29 HANDOVER #4 (FMT-VERIFY-1 wave CLOSED — FMT-1 commit
+  1998c0a + FMT-2 commit this push; device passes for all 11 formats
+  DONE).** Next unit: **MENU-1** (notes row menu lacks Delete + Share —
+  iOS parity), then BOOK-1 / PDF-COPY / EPUB-VERIFY / SELECTION-READFROM,
+  then FMT-3 + FILE-PICKER-1 (queued in In Flight). Device left: Books
+  shelf, search field EMPTY (a stray "r" landed in it once — cleared),
+  nothing playing, Nano Edge engine selected + Ready. Shelf corpus after
+  this session's cleanup: deck ×2 (pptx/odp), Field Notes ×2 (htmlz/
+  html), gutenberg-style (TXT book, picker import), Hermione BookDrop
+  Test (EPUB), The Signal Lamp (FB2), The Winding Road (AZW3 + MOBI —
+  two duplicate EPUB imports deleted via sheet → Delete book → confirm),
+  notes (RTF "Road Diary" + docx-normalized EPUB), Think Faster (EPUB,
+  ch-8 bookmark at chars=8120/31200), Ulysses (audiobook, ch-15 spot).
+  Both picker duplicates of The Winding Road are in Recently Deleted.
+  Waydroid session RUNNING at 192.168.240.112; /tmp/sn_ui.py intact (tap
+  targets shift when imports re-sort the grid or the search filter
+  changes — always dump before tapping a card); run-as/root are NOT
+  available on this image (no app-data shell access — speech-length
+  logcat evidence is the standard). The downloads picker rows sit at
+  (436,460)=gutenberg-style.txt, (436,546)=the-road.epub under the
+  Import book FAB (1860,873). RAM discipline unchanged: flock
+  /tmp/sn-gradle.lock, --no-daemon, -Xmx1200m, in-process Kotlin; check
+  `free -h` first.
+
 - **2026-11-28 HANDOVER #3 (Units READFROM-1 + CARET-1 — code + device
   passes + commits DONE).** Next unit: **FMT-VERIFY-1** (see In Flight for
   the ask + the BOOK-F1 corpus recipe pointer), then MENU-1 / BOOK-1 /
@@ -1810,6 +1844,38 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-29 — Unit FMT-2: headless-doc chapter speech spoke only its
+  first paragraph — XhtmlText now wraps multi-root fragments before the
+  SAX parse; doc speech cache contract-versioned to doc-v2 — DONE
+  (Waydroid-verified end-to-end; 447/447 green, x86_64 APK rebuilt +
+  installed).** Found by the FMT-VERIFY-1 wave's device passes: the RTF
+  diary's chapter spoke only "January 4" (9 chars of a 4-paragraph
+  chapter), the mobi's 256-char chapter spoke 78. Root cause: the
+  headless-format parsers (BookMobiParser, BookRtfParser, BookHtmlParser,
+  BookFb2Parser, BookTxtParser) emit each chapter's html as an XHTML
+  FRAGMENT — `<p>…</p><p>…</p>`, several roots — and XhtmlText.extract's
+  strict SAX parse died at the second root; the partial-text contract
+  (completed=false) then handed the speech path only what arrived before
+  the failure. The reader never saw this — ServedBookDoc.chapterPage
+  wraps the fragment for the WebView — so only the speech path broke.
+  Fix: `XhtmlText.asParseableDocument` (a payload that doesn't declare
+  itself `<?xml`/`<!doctype` gets the same `<html><body>` wrapper the
+  WebView gets before the parse; declared documents parse untouched).
+  Cache: `AppFiles.bookDocSpeechTextFile` — `doc-v2-%04d.txt`, so v1
+  caches (holding first-paragraph truncations on existing installs) stop
+  matching; PDF OCR caches (minutes to rebuild) deliberately NOT
+  versioned. Ridealong diagnostic (same file, one hunk): the BookImport
+  copy-failure log now carries a 12-line stack — the intermittent
+  downloads-provider NPE (FILE-PICKER-1, queued above) was
+  unclassifiable from a one-liner. Tests: 6 new XhtmlTextTest cases
+  (multi-root fragment, entity-bearing fragment, declared + doctype +
+  undeclared documents, broken-markup-stays-incomplete). Device evidence
+  (NanoEdge SPEAKING, logcat): rtf ch1+ch2 = 119+134 chars (was 9), mobi
+  ch1+ch2 = 80+159 (was 78), txt ch1 = 338 (was empty), docx-normalized
+  EPUB = 799 chars across 7 chunks. FMT-3 evidence captured on the way:
+  the mobi's ch0/ch1/ch2 html dumps show TOC-string anchoring — see the
+  queued FMT-3 entry.
 
 - **2026-11-29 — Unit FMT-1: DocumentEpubConverter emits declaration-first
   XML — DONE (Waydroid-verified end-to-end; 441/441 green, x86_64 APK
