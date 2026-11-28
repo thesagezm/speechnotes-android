@@ -223,6 +223,10 @@ fun BooksScreen(
                 openBook = null
                 onOpenReader(book.id)
             },
+            onReadFromHere = {
+                openBook = null
+                vm.readBookFromHere(book)
+            },
             // Row tap = OPEN the reader AT that chapter; the play icon still
             // narrates just that chapter.
             onOpenChapter = { index ->
@@ -605,6 +609,7 @@ private fun BookDetailSheet(
     book: Book,
     onDismiss: () -> Unit,
     onRead: () -> Unit,
+    onReadFromHere: () -> Unit = {},
     onOpenChapter: (Int) -> Unit,
     onPlayChapter: (Int) -> Unit,
     onPlayAudioChapter: (Int) -> Unit,
@@ -659,6 +664,15 @@ private fun BookDetailSheet(
                 Icon(Icons.Default.MenuBook, contentDescription = null)
                 Spacer(Modifier.size(8.dp))
                 Text(if (book.format == Book.FORMAT_AUDIO) "Open audiobook player" else "Read")
+            }
+            Spacer(Modifier.height(4.dp))
+            // READFROM-1: narrates the book from its SAVED spot immediately —
+            // no reader detour (iOS's "Read from here" wording; the shelf
+            // sheet is Android's context menu for a book).
+            TextButton(onClick = onReadFromHere, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.size(8.dp))
+                Text("Read from here", color = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.height(4.dp))
 

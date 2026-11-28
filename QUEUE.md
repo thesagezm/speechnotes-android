@@ -377,17 +377,27 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
-- **NEXT UNIT: READFROM-1** — "Read from here" in the note-row long-press
-  menu (NotesListScreen.kt) AND the book-card menu/detail sheet
-  (BooksScreen.kt): an explicit action that starts narration immediately
-  (note: from its saved position; book: narrateFromSpot/chapter start per
-  iOS) — not just the hidden gestures (editor long-press-Speak, read-along
-  tap-a-paragraph). Then CARET-1 (discoverable speak-from-caret, research
-  the iOS editor's play-from-caret affordance first), then FMT-VERIFY-1
-  (doc/slides rendering-parity wave, folds in the still-pending BOOK-F1
-  device pass — one device wave), then the standing audit queue: MENU-1,
-  BOOK-1, PDF-COPY, EPUB-VERIFY. (Order per the 2026-11-20→27 user
-  handover; SEL-2 below is DONE.)
+- **NEXT UNIT: CARET-1** — "another to speak from caret in edit notes… see
+  what speechnotes-iOS does": today caret-speak is only the undocumented
+  long-press on the editor's Speak button (`vm.player.playFrom(...)` with
+  the caret offset, NoteEditorScreen.kt around the Speak button at :1834).
+  Research the iOS editor's play-from-caret affordance FIRST
+  (`~/code/speechnotes-ios`, the note editor view) and mirror it as a
+  discoverable option; record divergences. Then FMT-VERIFY-1 (doc/slides
+  rendering-parity wave, folds in the still-pending BOOK-F1 device pass —
+  one device wave), then the standing audit queue: MENU-1, BOOK-1,
+  PDF-COPY, EPUB-VERIFY, and the new SELECTION-READFROM follow-up (below).
+  (READFROM-1 is DONE — see Completed Units; order per the 2026-11-20→27
+  user handover.)
+
+- **QUEUED FOLLOW-UP (from the READFROM-1 session): SELECTION-READFROM —
+  the EPUB/DOC WebView selection menu has no "Read from here".** Android's
+  system action mode over the reader's text selection only offers
+  Copy/Share; adding a "Read from here" item needs a custom action mode +
+  a reader.js bridge handler (pass the selection's start offset through
+  AndroidReaderBridge → narrateFromSpot). It is the one iOS selection
+  surface Android still lacks (iOS BookWebView.swift:655 has the item).
+  Own small unit after the audit queue's device items.
 
 - **2026-11-19 — Units NANO-1 + NANO-2: nano-edge-tts, the app's 6th engine
   — DONE, Waydroid-verified end-to-end (440/440 green, both split APKs
@@ -1486,6 +1496,21 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-11-28 HANDOVER #2 (Unit READFROM-1 — code + device pass + commit
+  DONE).** Next unit: **CARET-1** (see In Flight for the exact ask), then
+  FMT-VERIFY-1, then MENU-1 / BOOK-1 / PDF-COPY / EPUB-VERIFY /
+  SELECTION-READFROM. Device left: notes list, nano scratch note intact,
+  readAlongEnabled ON (as found, "Read-along on" verified), nothing
+  playing, Nano Edge engine selected + Ready, Think Faster left paused at
+  chapter 8 chars=8120/31200 (its next bookmark), Ulysses audiobook at its
+  own saved Chapter 15 spot. Waydroid session left RUNNING at
+  192.168.240.112 (read the IP from `waydroid status`; adb authorized
+  automatically — the adbkey copy route, no manual tap). Tooling:
+  /tmp/sn_ui.py intact (the taptext substring trap is documented in the
+  SEL-2 Completed entry). RAM discipline unchanged: flock
+  /tmp/sn-gradle.lock, --no-daemon, -Xmx1200m, in-process Kotlin; check
+  `free -h` first.
+
 - **2026-11-28 HANDOVER (Unit SEL-2 device pass — DONE, unit closes with
   this commit).** Next unit: **READFROM-1** (see In Flight for the exact
   ask), then CARET-1, FMT-VERIFY-1, then MENU-1 / BOOK-1 / PDF-COPY /
@@ -1748,6 +1773,62 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-28 — Unit READFROM-1: "Read from here" in the notes row menu and
+  the book detail sheet — DONE (Waydroid-verified end-to-end; 440/440 green;
+  both split APKs built in the parent session, x86_64 installed + passed).**
+  User ask (2026-11-20→27 handover): "add in both notes and books, among
+  those long press/left click options an option to read from here… not just
+  the way it is currently implemented." iOS has NO read action on either
+  list (note-row contextMenu = Pin/Favorite/Rename/Share/…; book-card
+  contextMenu = BookDrop/goal/Delete) — this is a new surface beyond iOS;
+  the wording "Read from here" is iOS's own from the reader selection menu
+  (BookWebView.swift:655). Code (3 files): SpeechnotesViewModel gains
+  `readNoteFromHere(note)` (speech text per the editor's reading-view rule —
+  renderMarkdown on → `SpeechText.forText(MarkdownText.plainText(...))`, else
+  raw; then `player.togglePlay(text, note)`, which resumes the note's saved
+  bookmark if one exists) and `readBookFromHere(book)` (text books:
+  `narrateFromSpot(book, book.position - 1, book.positionFraction)` — the
+  reader's rail-Play path; audiobooks: `audioBooks.play(book,
+  savedAudioChapter(book), savedAudioOffsetMs(book))`); NotesListScreen's
+  NoteCard long-press menu gains "Read from here" as its FIRST item at both
+  call sites (pinned + sections); BooksScreen's BookDetailSheet gains a
+  "Read from here" TextButton (PlayArrow icon, primary color) between Read
+  and Send with BookDrop.
+  **Device evidence (Waydroid, landscape 1920×1041, Nano Edge, APK md5
+  7558c6b7… verified identical host/push/installed base.apk):**
+  - **Note row:** long-press "Hello from nano edge" → menu shows "Read from
+    here" FIRST (screenshot; Send with BookDrop/Pin/Favorite/Unfiled follow)
+    → tap → logcat `NanoEdgeEngine state: IDLE → GENERATING` → graphs ready
+    → `51 tokens → 3.4s audio` → `GENERATING → SPEAKING` → natural
+    `SPEAKING → IDLE`; warm re-fire `render=0.30s rtf=0.11`; the row menu
+    dismisses; **the mini-player overlay appears over the notes list**
+    (screenshot: Pause + note title + Heart · American · female + progress
+    line + 1.00×). `chars=44` on the chunk line is the DESIGNED togglePlay
+    bookmark resume (the note carried a saved bookmark from SEL-2; the
+    44-char sentence-snapped remainder spoken, natural finish).
+  - **Plain-tap regression:** the note row still opens the editor normally.
+  - **Book sheet (text book):** Think Faster detail sheet shows "Read from
+    here" between Read and Send with BookDrop (screenshot) → tap →
+    narration starts immediately with NO reader detour: mini-player over the
+    shelf titles the **saved chapter "Chapter 8"** (RAL-1's close-out spot),
+    chunks rendering `chunk 0/236` (rtf 0.07–0.11, G2 bank 0→27.5 s). The
+    **saved positionFraction honored precisely**: pause →
+    `persistBookmark chars=8120 textLen=31200` — RAL-1 left chapter 8 at
+    chars=7606, and the resume continued from there (~514 chars spoken ≈
+    32 s at 16.3 chars/audio-s), NOT a chapter restart at 0. Mini bar free
+    space → jumpToPlayingContent opened the reader at `8/29` with the
+    read-along surface up mid-chapter (drill rows, not the chapter head).
+  - **Audiobook variant:** Ulysses sheet → "Read from here" →
+    `audioBooks.play` routed correctly — the audiobook bar resumed at its
+    SAVED spot: **"Ulysses · Chapter 15 · 5:11:19 / 10:33:20"** (screenshot).
+  - Device left: readAlong pref ON (verified "Read-along on" via the editor
+    rail eye — Exit was never tapped; Back preserves the pref), nothing
+    playing (both bars stopped), notes list as found, no FATAL/AndroidRuntime
+    from the app pid in the whole buffer.
+  - Follow-up QUEUED (see In Flight): SELECTION-READFROM — the EPUB/DOC
+    WebView's system selection action mode has no "Read from here" (needs a
+    custom action mode + reader.js bridge handler).
 
 - **2026-11-28 — Unit SEL-2: read-along passages are selectable — Copy out
   of the read-along — DONE (code built+verified 2026-11-20 at 440/440 green

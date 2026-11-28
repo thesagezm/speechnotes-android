@@ -239,6 +239,7 @@ fun NotesListScreen(
                                     note = note,
                                     meta = vm.notes.metadata(note),
                                     onClick = { onOpenNote(note.id) },
+                                    onRead = { vm.readNoteFromHere(note) },
                                     onPin = { vm.notes.setPinned(!note.isPinned, note.id) },
                                     onFavorite = { vm.notes.setFavorite(!note.isFavorite, note.id) },
                                     onDelete = { vm.deleteNoteWithUndo(note.id) },
@@ -256,6 +257,7 @@ fun NotesListScreen(
                                     note = note,
                                     meta = vm.notes.metadata(note),
                                     onClick = { onOpenNote(note.id) },
+                                    onRead = { vm.readNoteFromHere(note) },
                                     onPin = { vm.notes.setPinned(!note.isPinned, note.id) },
                                     onFavorite = { vm.notes.setFavorite(!note.isFavorite, note.id) },
                                     onDelete = { vm.deleteNoteWithUndo(note.id) },
@@ -467,6 +469,7 @@ private fun NoteCard(
     note: Note,
     meta: com.speechnotes.app.data.NotesStore.RowMetadata,
     onClick: () -> Unit,
+    onRead: () -> Unit = {},
     onPin: () -> Unit,
     onFavorite: () -> Unit,
     onDelete: () -> Unit,
@@ -572,6 +575,13 @@ private fun NoteCard(
             }
         }
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            // READFROM-1: the row's explicit "Read from here" — narrates the
+            // note from its saved position without opening the editor (iOS's
+            // "Read from here" wording from the book reader's selection menu).
+            DropdownMenuItem(
+                text = { Text("Read from here") },
+                onClick = { showMenu = false; onRead() },
+            )
             DropdownMenuItem(
                 text = { Text("Send with BookDrop") },
                 onClick = { showMenu = false; onSend() },

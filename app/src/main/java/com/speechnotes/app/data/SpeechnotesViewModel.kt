@@ -1958,6 +1958,43 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
     }
 
     /**
+     * READFROM-1: "Read from here" straight from the notes list — starts
+     * narrating the note immediately without opening the editor (iOS names
+     * the action "Read from here" in BookWebView's selection menu; the note
+     * row is Android's addition of the same idea to the list surface).
+     * Speech text follows the editor's reading-view rule: renderMarkdown on
+     * → the rendered plain text, else the raw draft (NoteEditorScreen's
+     * computeSpeechText preview branch). The player resumes the note's
+     * saved bookmark when one exists, else starts at the beginning — the
+     * same togglePlay entry the editor's Speak uses.
+     */
+    fun readNoteFromHere(note: Note) {
+        val text = if (_renderMarkdown.value) {
+            com.speechnotes.app.logic.SpeechText.forText(
+                com.speechnotes.app.logic.MarkdownText.plainText(note.text),
+            )
+        } else {
+            com.speechnotes.app.logic.SpeechText.forText(note.text)
+        }
+        player.togglePlay(text, note)
+    }
+
+    /**
+     * READFROM-1: "Read from here" straight from the shelf — narrates the
+     * book from its SAVED spot without opening the reader first: chapter +
+     * position fraction for text books ([narrateFromSpot] resolves the
+     * exact offset, the reader's rail-Play path), saved audio chapter +
+     * offset for audiobooks.
+     */
+    fun readBookFromHere(book: Book) {
+        if (book.format == Book.FORMAT_AUDIO) {
+            audioBooks.play(book, savedAudioChapter(book), savedAudioOffsetMs(book))
+        } else {
+            narrateFromSpot(book, book.position - 1, book.positionFraction)
+        }
+    }
+
+    /**
      * Imports a Joplin `.jex` archive: notes (`<id>.md` + trailing metadata),
      * notebooks (`type_: 2`) and their resources are mapped back into this
      * app's model; resource links are rewritten to `speechnotes://note-image`
