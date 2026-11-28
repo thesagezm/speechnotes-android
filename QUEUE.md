@@ -377,17 +377,47 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
-- **NEXT UNIT: FMT-VERIFY-1** — the rendering-parity VERIFICATION wave (the
-  third ask of the 2026-11-20→27 handover): drive the BOOK-F1 doc reader
-  (mobi/azw3/fb2/rtf/html/txt) and the slides reader (pptx/odp) on Waydroid
-  and compare against iOS behavior (`~/code/speechnotes-ios` is the
-  reference, speechnotes-linux(-rust) the formatting source); fold in the
-  still-pending BOOK-F1 device pass (its calibre test-corpus recipe + full
-  checklist are in the BOOK-F1 In-Flight entry — the corpus under
-  /tmp/sn-bookf1/ is GONE, regenerate with calibre). One device wave; fix
-  divergences as their own units. Then the standing audit queue: MENU-1,
-  BOOK-1, PDF-COPY, EPUB-VERIFY, SELECTION-READFROM. (READFROM-1 and
-  CARET-1 are DONE — see Completed Units.)
+- **NEXT UNIT: finish the FMT-VERIFY-1 wave** — remaining device items:
+  azw3 spot-check (same Mobi parser as mobi), the file-picker TXT import
+  (DocFamily Txt; BookDrop routes .txt to a note by design — verified), the
+  notes-EPUB (docx) full-text speech pass on the FMT-2 build, then the
+  wave close-out. FMT-3 is QUEUED (below). After the wave: the standing
+  audit queue MENU-1, BOOK-1, PDF-COPY, EPUB-VERIFY, SELECTION-READFROM.
+  (READFROM-1, CARET-1, FMT-1 and FMT-2 are DONE — see Completed Units.)
+
+- **QUEUED: FMT-3 — mobi chapterization mis-anchors on TOC-carrying books**
+  (found by the FMT-VERIFY-1 wave): calibre txt→mobi of a book whose source
+  carries a "Table of Contents" page splits chapters at the TOC's title
+  strings, not the real headings — the device's corpus mobi has chapter 2
+  (labeled "Chapter Two — The River") whose html STARTS with "Chapter Three
+  — The Letter", and chapter 3's body IS the TOC page. Labels come out
+  right; bodies are shifted one anchor late (BookMobiParser's anchor flow —
+  headings matched anywhere in the text stream, TOC occurrences included).
+  Needs: anchor at heading occurrences AFTER the previous chapter's start
+  (or past the TOC page), a corpus mobi WITH a TOC in the JVM tests, and a
+  real-world mobi spot-check before/after. Evidence: XhtmlTextTest-era
+  repro output logged in the FMT-2 Completed entry (mobi ch0/ch1/ch2 html
+  dumps).
+
+- **QUEUED (from the READFROM-1 session): SELECTION-READFROM — the
+  EPUB/DOC WebView selection menu has no "Read from here".** Android's
+  system action mode over the reader's text selection only offers
+  Copy/Share; adding a "Read from here" item needs a custom action mode +
+  a reader.js bridge handler (pass the selection's start offset through
+  AndroidReaderBridge → narrateFromSpot). It is the one iOS selection
+  surface Android still lacks (iOS BookWebView.swift:655 has the item).
+  Own small unit after the audit queue's device items.
+
+- **RECORDED DIVERGENCES (FMT-VERIFY-1, iOS as reference — fix or accept
+  as a later unit, user's call):** (1) shelf labels: Android shows the
+  uppercase extension ("MOBI"/"FB2"/"HTMLZ"), iOS shows friendly names
+  ("Mobipocket"/"FictionBook"/…, Book.swift:205-233). (2) Book sheet
+  chapter count says "1 chapters" (no pluralization). (3) The book sheet's
+  "Narrate chapter N" starts speech but does not OPEN the reader; iOS
+  narrates inside the book view. (4) Android's doc reader is a scrolled
+  single-surface flow; iOS renders headless docs through foliate-js
+  paginated — same content, different chrome (recorded BOOK-F1 design
+  divergence, keep).
 
 - **QUEUED FOLLOW-UP (from the READFROM-1 session): SELECTION-READFROM —
   the EPUB/DOC WebView selection menu has no "Read from here".** Android's
@@ -1780,6 +1810,48 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-29 — Unit FMT-1: DocumentEpubConverter emits declaration-first
+  XML — DONE (Waydroid-verified end-to-end; 441/441 green, x86_64 APK
+  rebuilt + installed, md5 87bab34540ed3776705b4696a3150628).** Found by
+  the FMT-VERIFY-1 wave's BookDrop corpus pass: every pptx/odp import
+  landed as a card titled "original" wearing the shelf warning "This EPUB
+  has no readable chapters — speech may be unavailable", while docx
+  converted fine. Host repro (scratch JVM test, deleted before commit)
+  pinned it: the OPF/nav/ncx/chapter templates are trimIndent-ed raw
+  strings whose `$manifest`/`$spine`/`$nav`/`$ncx`/`$body` builders span
+  multiple lines — every interior builder line lands at column 0, the
+  common indent collapses to 0, trimIndent becomes a no-op, and the
+  document's first bytes are whitespace BEFORE `<?xml …?>`. EpubParser's
+  DOM parse throws ("processing instruction target matching [xX][mM][lL]
+  is not allowed") → empty Package → title=null, spine=0 → shelf warning +
+  filename fallback title ("original.epub" → "original"); XhtmlText's SAX
+  parse fails the same way → empty speech text. The 1-chapter cover-less
+  docx conversion produced no interior builder lines and stayed clean —
+  which is why every pre-existing test was green (the one 3-chapter
+  conversion test only checked zip names/CRC, never XML parseability).
+  **Fix (DocumentEpub.kt):** one `document()` helper — `.trim()` then
+  UTF-8 bytes — applied at all five generated-document sites (chapter
+  XHTML, cover page, content.opf, nav.xhtml, toc.ncx), with the full
+  root-cause comment. **Regression test (DocumentBookTest):**
+  `document_epub_multichapter_with_cover_reparses_through_epub_parser` —
+  2 titled chapters + PNG cover → every generated XML/XHTML entry starts
+  with '<' → EpubParser re-parse: title, spine=3 (coverpage + ch1 + ch2),
+  nav TOC = Cover/Slide 1/Slide 2 → XhtmlText.extract(completed=true,
+  full body). **Device evidence:** re-pushed deck.pptx + deck.odp through
+  BookDrop (access code on the receive screen; auto-accept on) — shelf now
+  shows "deck (EPUB 2 ch)" and "deck (EPUB 3 ch)" (odp's cover page joins
+  the spine), no "original" cards; reader opens "Cover · 1/3", Next →
+  "Slide 1 · 2/3" renders the deck's real text, Contents rows Cover/Slide
+  1/Slide 2 all jump; rail Play → NanoEdge IDLE→GENERATING→SPEAKING, 2
+  chunks (chars=118 + 34, rtf 0.18/0.16, AudioTrack 24000 Hz) → natural
+  IDLE ~9.4s. Screenshots: /tmp/fmt1-deck-sheet.png, /tmp/fmt1-slide1.png,
+  /tmp/fmt1-deck-speaking.png. Stale broken imports + the docx book were
+  deleted and re-imported (old stored original.epub files carry the
+  whitespace bug — re-import, don't just update the app). NOTE: the deck
+  cards show format "EPUB" — the normalize-to-EPUB design's own label;
+  the iOS "Slides/ODP" shelf labels are recorded as a divergence above.
+
 
 - **2026-11-28 — Unit CARET-1: "Play from caret" in the editor's ⋯ menu —
   the caret-speak gesture made discoverable — DONE (440/440 green; both

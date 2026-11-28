@@ -339,4 +339,56 @@ class DocumentBookTest {
         assertTrue(names.contains("OEBPS/ch1.xhtml"))
         assertTrue(names.contains("OEBPS/ch3.xhtml"))
     }
+
+    @Test
+    fun document_epub_multichapter_with_cover_reparses_through_epub_parser() {
+        // The shape that defeated trimIndent (FMT-VERIFY-1, Waydroid): with two
+        // chapters plus a cover, the interpolated $manifest/$spine/$nav/$ncx
+        // builders contribute interior lines at column 0, the raw string's
+        // common indent collapses to 0, and whitespace preceded the XML
+        // declaration of EVERY generated document. EpubParser (DOM) and
+        // XhtmlText (SAX) both reject that, so pptx/odp imports landed as
+        // "original" EPUBs with no readable chapters and no speech text. The
+        // 1-chapter cover-less docx conversion produced no interior lines and
+        // kept every pre-existing test green — this test is the shape they
+        // all missed.
+        binaryFixtures["__BINARY_PNG__"] = pngBytes
+        val chapters = listOf(
+            DocumentChapter("Slide 1", listOf(DocumentBlock.Paragraph("First slide body"))),
+            DocumentChapter("Slide 2", listOf(DocumentBlock.Paragraph("Second slide body"))),
+        )
+        val cover = DocumentImage(data = pngBytes, mime = "image/png")
+        val epub = DocumentEpubConverter.epubData(
+            chapters, "Verification Deck", null, identifier = "deck-1", cover = cover,
+        )
+
+        // Every generated XML/XHTML document starts AT the declaration —
+        // no whitespace run before `<?xml`.
+        val zip = ZipReader.parse(epub) ?: error("converted EPUB must parse as a ZIP")
+        for (name in zip.names.filter { it.endsWith(".xml") || it.endsWith(".xhtml") || it.endsWith(".ncx") || it.endsWith(".opf") }) {
+            val text = zip.text(name)!!
+            assertTrue(
+                "$name must start with '<', got ${text.take(12).replace("\n", "\\n").replace(" ", "·")}",
+                text.startsWith("<"),
+            )
+        }
+
+        // The round trip the import pipeline runs: normalize → EpubParser.
+        val info = EpubParser.parse(zip)
+        assertEquals("Verification Deck", info.title)
+        // Cover page + the two slide chapters, in that order.
+        assertEquals(3, info.spine.size)
+        assertTrue(info.spine.first().endsWith("coverpage.xhtml"))
+        assertTrue(info.spine.contains("OEBPS/ch1.xhtml"))
+        assertTrue(info.spine.contains("OEBPS/ch2.xhtml"))
+        // The nav TOC carries the cover link plus both slide labels.
+        val labels = info.toc.map { it.label }
+        assertTrue(labels.containsAll(listOf("Cover", "Slide 1", "Slide 2")))
+        // Speech extraction out of the generated chapter XHTML must be
+        // complete — the whitespace bug left XhtmlText's SAX parse dead.
+        val ch1 = zip.text("OEBPS/ch1.xhtml")!!
+        val (speech, completed) = XhtmlText.extract(ch1)
+        assertTrue("chapter speech parse must complete", completed)
+        assertTrue(speech.contains("First slide body"))
+    }
 }

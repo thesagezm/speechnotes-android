@@ -10,6 +10,23 @@ object DocumentEpubConverter {
 
     private const val LANGUAGE = "en"
 
+    /**
+     * A generated document leaves this object with `<?xml …?>` as its FIRST
+     * bytes. The OPF/nav/ncx/chapter templates are trimIndent-ed raw strings
+     * with multi-line interpolated builders ($manifest, $spine, $nav, $ncx,
+     * $body) — every interior line of an interpolated builder lands at column
+     * 0, so the template's common indent collapses to 0 and trimIndent keeps
+     * the source indentation: whitespace ends up BEFORE the XML declaration,
+     * which every DOM/SAX consumer rejects ("processing instruction target
+     * matching [xX][mM][lL] is not allowed"). EpubParser then returns an empty
+     * package (no title, no spine) and XhtmlText returns no speech text — the
+     * "original / no readable chapters" cards FMT-VERIFY-1 caught on Waydroid
+     * for every multi-chapter or cover-carrying conversion (pptx, odp; the
+     * 1-chapter cover-less docx slipped through and kept the old tests green).
+     * Interior col-0 lines are legal XML — only the leading run is fatal.
+     */
+    private fun document(xml: String): ByteArray = xml.trim().toByteArray(Charsets.UTF_8)
+
     /** Document-reader CSS: images full width, tables with real collapsed borders. */
     private val chapterCSS = """
         <style>
@@ -81,7 +98,7 @@ object DocumentEpubConverter {
                 </navPoint>
             """.trimIndent())
             manifest.append("<item id=\"coverpage\" href=\"coverpage.xhtml\" media-type=\"application/xhtml+xml\"/>\n")
-            files.add("OEBPS/coverpage.xhtml" to coverPageXHTML("cover.$ext").toByteArray(Charsets.UTF_8))
+            files.add("OEBPS/coverpage.xhtml" to document(coverPageXHTML("cover.$ext")))
         }
 
         for ((index, chapter) in chapters.withIndex()) {
@@ -97,7 +114,7 @@ object DocumentEpubConverter {
                   <content src="$href"/>
                 </navPoint>
             """.trimIndent())
-            files.add("OEBPS/$href" to chapterXHTML(chapter, index + 1, imageHREFs, imageClasses).toByteArray(Charsets.UTF_8))
+            files.add("OEBPS/$href" to document(chapterXHTML(chapter, index + 1, imageHREFs, imageClasses)))
         }
 
         val creatorLine = author?.let { "<dc:creator>${escape(it)}</dc:creator>" } ?: ""
@@ -121,7 +138,7 @@ object DocumentEpubConverter {
               </spine>
             </package>
         """.trimIndent()
-        files.add("OEBPS/content.opf" to opf.toByteArray(Charsets.UTF_8))
+        files.add("OEBPS/content.opf" to document(opf))
 
         val navDoc = """
             <?xml version="1.0" encoding="utf-8"?>
@@ -137,7 +154,7 @@ object DocumentEpubConverter {
               </body>
             </html>
         """.trimIndent()
-        files.add("OEBPS/nav.xhtml" to navDoc.toByteArray(Charsets.UTF_8))
+        files.add("OEBPS/nav.xhtml" to document(navDoc))
 
         val ncxDoc = """
             <?xml version="1.0" encoding="utf-8"?>
@@ -149,7 +166,7 @@ object DocumentEpubConverter {
               </navMap>
             </ncx>
         """.trimIndent()
-        files.add("OEBPS/toc.ncx" to ncxDoc.toByteArray(Charsets.UTF_8))
+        files.add("OEBPS/toc.ncx" to document(ncxDoc))
 
         return ZipWriter.archive(files)
     }
