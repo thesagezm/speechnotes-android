@@ -130,8 +130,9 @@ Handover ("HARRY1 CLOSE-OUT").
    Card(onClick) only fires on primary taps. User said **start** → A1 shipped
    as **Unit SEL-1** the same day (see Completed Units, Waydroid-verified
    end-to-end). Remaining, in order: ~~A2 read-along copy (SEL-2)~~ SHIPPED
-   (SEL-1 same-day, SEL-2 closed 2026-11-28 — see Completed Units), A4 notes
-   menu Delete+Share (MENU-1), A5 book long-press + Add-a-goal (BOOK-1), A3
+   (SEL-1 same-day, SEL-2 closed 2026-11-28 — see Completed Units), ~~A4
+   notes menu Delete+Share~~ SHIPPED (MENU-1, 2026-11-29 — see Completed
+   Units), A5 book long-press + Add-a-goal (BOOK-1), A3
    PDF copy chapter text (PDF-COPY), A6 EPUB long-press-copy device verify
    (EPUB-VERIFY).
 0. **2026-11-18/19 — NANO EDGE TTS (user): "implement nano-edge-tts as part
@@ -389,8 +390,11 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   text would have spoken NOTHING, a no-root fragment), docx (normalized
   EPUB renders + speaks full text: 799 chars across 7 chunks). Divergences
   recorded below; FMT-3 + FILE-PICKER-1 queued below. Next: the standing
-  audit queue MENU-1, BOOK-1, PDF-COPY, EPUB-VERIFY, SELECTION-READFROM.
-  (READFROM-1, CARET-1, FMT-1 and FMT-2 are DONE — see Completed Units.)
+  audit queue — **MENU-1 is DONE (2026-11-29); NEXT UNIT: BOOK-1**
+  (book-card long-press menu + "Add a goal"), then PDF-COPY, EPUB-VERIFY,
+  SELECTION-READFROM.
+  (READFROM-1, CARET-1, FMT-1, FMT-2 and MENU-1 are DONE — see Completed
+  Units.)
 
 - **QUEUED: FILE-PICKER-1 — intermittent NPE in the file-picker import's
   copy path (found by the FMT-VERIFY-1 wave).** Two early picker imports
@@ -1536,13 +1540,15 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 ## Session Handover
 
 - **2026-11-29 HANDOVER #4 (FMT-VERIFY-1 wave CLOSED — FMT-1 commit
-  1998c0a + FMT-2 commit this push; device passes for all 11 formats
-  DONE).** Next unit: **MENU-1** (notes row menu lacks Delete + Share —
-  iOS parity), then BOOK-1 / PDF-COPY / EPUB-VERIFY / SELECTION-READFROM,
-  then FMT-3 + FILE-PICKER-1 (queued in In Flight). Device left: Books
-  shelf, search field EMPTY (a stray "r" landed in it once — cleared),
-  nothing playing, Nano Edge engine selected + Ready. Shelf corpus after
-  this session's cleanup: deck ×2 (pptx/odp), Field Notes ×2 (htmlz/
+  1998c0a + FMT-2 commit c9eccbe; device passes for all 11 formats DONE;
+  MENU-1 also DONE this session).** Next unit: **BOOK-1** (book-card
+  long-press menu + "Add a goal"), then PDF-COPY / EPUB-VERIFY /
+  SELECTION-READFROM, then FMT-3 + FILE-PICKER-1 (queued in In Flight).
+  Device left: Notes list, search field EMPTY, nothing playing, Nano Edge
+  engine selected + Ready, the nano scratch note ("Hello from nano edge,
+  the sixth engine.", 16 words) intact with its ORIGINAL title (the
+  MENU-1 rename test was reverted). Shelf corpus after this session's
+  cleanup: deck ×2 (pptx/odp), Field Notes ×2 (htmlz/
   html), gutenberg-style (TXT book, picker import), Hermione BookDrop
   Test (EPUB), The Signal Lamp (FB2), The Winding Road (AZW3 + MOBI —
   two duplicate EPUB imports deleted via sheet → Delete book → confirm),
@@ -1550,14 +1556,22 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   ch-8 bookmark at chars=8120/31200), Ulysses (audiobook, ch-15 spot).
   Both picker duplicates of The Winding Road are in Recently Deleted.
   Waydroid session RUNNING at 192.168.240.112; /tmp/sn_ui.py intact (tap
-  targets shift when imports re-sort the grid or the search filter
-  changes — always dump before tapping a card); run-as/root are NOT
-  available on this image (no app-data shell access — speech-length
-  logcat evidence is the standard). The downloads picker rows sit at
-  (436,460)=gutenberg-style.txt, (436,546)=the-road.epub under the
-  Import book FAB (1860,873). RAM discipline unchanged: flock
+  targets shift when imports re-sort the grid, the search filter changes,
+  OR a note is deleted/recovered — ALWAYS dump before tapping a row);
+  run-as/root are NOT available on this image (no app-data shell access —
+  speech-length logcat evidence is the standard). The downloads picker
+  rows sit at (436,460)=gutenberg-style.txt, (436,546)=the-road.epub under
+  the Import book FAB (1860,873). UI traps hit this session: the undo
+  SNACKBAR lives only 2.5 s (the VM toast timer) — dump IMMEDIATELY after
+  a delete or the Undo button is gone; the rename dialog's confirm button
+  MOVES UP ~270 px when the IME opens, so read its coordinates from a
+  dump taken WITH the keyboard up; ESC (keyevent 111) closes the whole
+  dialog, it does not just hide the keyboard; `adb shell input text`
+  needs %s for spaces. RAM discipline unchanged: flock
   /tmp/sn-gradle.lock, --no-daemon, -Xmx1200m, in-process Kotlin; check
-  `free -h` first.
+  `free -h` first. **Build invocation:** `assembleDebugX86_64` does NOT
+  exist in this AGP setup — use `./gradlew -Psplits=true assembleDebug`
+  (emits app-x86_64-debug.apk + app-arm64-v8a-debug.apk).
 
 - **2026-11-28 HANDOVER #3 (Units READFROM-1 + CARET-1 — code + device
   passes + commits DONE).** Next unit: **FMT-VERIFY-1** (see In Flight for
@@ -1844,6 +1858,31 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-29 — Unit MENU-1: the notes row's long-press menu gained
+  Rename…, Share and Delete (audit A4) — DONE (Waydroid-verified
+  end-to-end; 447/447 green, x86_64 APK rebuilt + installed).** The row
+  carried Pin/Favorite/Delete/Share only as INLINE icons; the long-press
+  menu (the iOS contextMenu surface) had Read from here, Send with
+  BookDrop, Pin, Favorite and Move-to-notebook — no Delete, no Share, no
+  Rename. iOS's row context menu (NotesListView.swift:418-447) carries
+  Pin, Favorite, Rename…, Share, Export, Send with BookDrop, Move to
+  notebook, and its trailing swipe deletes with an Undo toast. Android
+  now carries the three missing actions in the same order as iOS
+  (Rename…, Share, Delete after the Pin/Favorite pair). Rename opens a
+  "Rename note" dialog pre-filled with the EFFECTIVE title; the draft is
+  trimmed and capped at 120 chars, an EMPTY draft clears the explicit
+  title so the row falls back to the derived one (iOS renameNote's
+  empty→nil), and the save path is the same `notes.update(note.copy(
+  explicitTitle = …))` the editor uses, so the title survives a restart.
+  Share drives the app's existing share sheet (the note's .txt); Delete
+  drives the existing `deleteNoteWithUndo` — the snackbar reads
+  "Deleted "<title truncated to 32>"…" with an Undo action, and the note
+  is recoverable from Recently Deleted for 30 days. Device evidence:
+  long-press menu dumped with Rename…/Share/Delete present; rename
+  applied and the row title changed (then restored); Share opened the
+  system sheet with "Hello from nano edge the sixth engine.txt"; Delete
+  removed the row and the snackbar appeared with its Undo button.
 
 - **2026-11-29 — Unit FMT-2: headless-doc chapter speech spoke only its
   first paragraph — XhtmlText now wraps multi-root fragments before the

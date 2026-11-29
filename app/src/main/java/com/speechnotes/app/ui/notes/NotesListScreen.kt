@@ -72,6 +72,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -244,6 +247,11 @@ fun NotesListScreen(
                                     onFavorite = { vm.notes.setFavorite(!note.isFavorite, note.id) },
                                     onDelete = { vm.deleteNoteWithUndo(note.id) },
                                     onShare = { vm.models.share(noteToFile(vm, note)) },
+                                    onRename = { draft ->
+                                        vm.notes.update(
+                                            note.copy(explicitTitle = draft.takeIf { it.isNotEmpty() }),
+                                        )
+                                    },
                                     onSend = { bookDropSendNote = note },
                                     onMove = { notebookId -> vm.notes.move(note.id, notebookId) },
                                     notebooks = notebooks,
@@ -262,6 +270,11 @@ fun NotesListScreen(
                                     onFavorite = { vm.notes.setFavorite(!note.isFavorite, note.id) },
                                     onDelete = { vm.deleteNoteWithUndo(note.id) },
                                     onShare = { vm.models.share(noteToFile(vm, note)) },
+                                    onRename = { draft ->
+                                        vm.notes.update(
+                                            note.copy(explicitTitle = draft.takeIf { it.isNotEmpty() }),
+                                        )
+                                    },
                                     onSend = { bookDropSendNote = note },
                                     onMove = { notebookId -> vm.notes.move(note.id, notebookId) },
                                     notebooks = notebooks,
@@ -474,13 +487,46 @@ private fun NoteCard(
     onFavorite: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
+    onRename: (String) -> Unit,
     onSend: () -> Unit = {},
     onMove: (String?) -> Unit = {},
     notebooks: List<com.speechnotes.app.model.Notebook> = emptyList(),
 ) {
-    // Long-press context menu: pin / favorite / move-to-notebook / share /
-    // delete — the same actions as iOS's row context menu + swipe actions.
+    // Long-press context menu: pin / favorite / rename / share / delete /
+    // move-to-notebook — the same actions as iOS's row context menu +
+    // swipe actions.
     var showMenu by remember { mutableStateOf(false) }
+    // MENU-1: iOS's row-menu "Rename…" (NotesListView.swift). Pre-filled
+    // with the EFFECTIVE title; an empty draft clears the explicit title
+    // so the row falls back to the derived one (iOS renameNote's empty→nil).
+    var showRename by remember { mutableStateOf(false) }
+    if (showRename) {
+        var renameDraft by remember { mutableStateOf(note.title) }
+        val context = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text("Rename note") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    singleLine = true,
+                    label = { Text("Title") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRename = false
+                    showMenu = false
+                    com.speechnotes.app.ui.theme.Haptics.success(context)
+                    onRename(renameDraft.trim().take(120))
+                }) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRename = false }) { Text("Cancel") }
+            },
+        )
+    }
     Box {
         // ONE click pipeline: combinedClickable handles tap + long-press.
         // The old Card(onClick=…) ALSO carried its own click handling — two
@@ -593,6 +639,18 @@ private fun NoteCard(
             DropdownMenuItem(
                 text = { Text(if (note.isFavorite) "Unfavorite" else "Favorite") },
                 onClick = { showMenu = false; onFavorite() },
+            )
+            DropdownMenuItem(
+                text = { Text("Rename…") },
+                onClick = { showMenu = false; showRename = true },
+            )
+            DropdownMenuItem(
+                text = { Text("Share") },
+                onClick = { showMenu = false; onShare() },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete") },
+                onClick = { showMenu = false; onDelete() },
             )
             DropdownMenuItem(
                 text = { Text("Unfiled") },
