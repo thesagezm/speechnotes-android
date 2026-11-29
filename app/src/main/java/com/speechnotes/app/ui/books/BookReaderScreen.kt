@@ -105,6 +105,7 @@ import com.speechnotes.app.logic.AppFiles
 import com.speechnotes.app.model.Book
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Scroll mode's bitmap cache cap — pages kept rendered around the window. */
@@ -1734,6 +1735,31 @@ private fun PdfReader(
                     },
                 )
             }
+            // PDF-COPY (audit A3): a PDF's pages are bitmaps — the page
+            // surface has no selectable text, so the reader offers no way
+            // to copy a PDF's words. This row copies the current chapter's
+            // text instead (the embedded text layer, or OCR when there is
+            // none) — the same extraction the speech path uses.
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            var copyStatus by remember(book.id) { mutableStateOf<String?>(null) }
+            val copyScope = androidx.compose.runtime.rememberCoroutineScope()
+            ListItem(
+                headlineContent = { Text("Copy chapter text") },
+                supportingContent = {
+                    Text(
+                        copyStatus ?: "Copies the words of the chapter you're on — PDF pages are images.",
+                        color = if (copyStatus != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                modifier = Modifier.clickable {
+                    val chapter = book.chapters.indexOfFirst { pageIndex in it.startPage..it.endPage }
+                    copyStatus = "Copying…"
+                    copyScope.launch {
+                        copyStatus = vm.copyChapterText(book, if (chapter >= 0) chapter else 0)
+                    }
+                },
+            )
         }
     }
 }

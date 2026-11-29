@@ -132,10 +132,10 @@ Handover ("HARRY1 CLOSE-OUT").
    end-to-end). Remaining, in order: ~~A2 read-along copy (SEL-2)~~ SHIPPED
    (SEL-1 same-day, SEL-2 closed 2026-11-28 — see Completed Units), ~~A4
    notes menu Delete+Share~~ SHIPPED (MENU-1, 2026-11-29 — see Completed
-   Units), ~~A5 book long-press + Add-a-goal~~ SHIPPED (BOOK-1,
-   2026-11-29 — see Completed Units), A3
-   PDF copy chapter text (PDF-COPY), A6 EPUB long-press-copy device verify
-   (EPUB-VERIFY).
+Units), ~~A5 book long-press + Add-a-goal~~ SHIPPED (BOOK-1,
+   2026-11-29 — see Completed Units), ~~A3 PDF copy chapter text~~
+   SHIPPED (PDF-COPY, 2026-11-30 — see Completed Units), A6
+   EPUB long-press-copy device verify (EPUB-VERIFY).
 0. **2026-11-18/19 — NANO EDGE TTS (user): "implement nano-edge-tts as part
    of the speech engines… fork/copy extensively from speechnotes-linux (not
    [linux-]rust)".** ADDRESSED as **Units NANO-1 + NANO-2** (see In Flight):
@@ -391,11 +391,12 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   text would have spoken NOTHING, a no-root fragment), docx (normalized
   EPUB renders + speaks full text: 799 chars across 7 chunks). Divergences
   recorded below; FMT-3 + FILE-PICKER-1 queued below. Next: the standing
-  audit queue — **MENU-1 and BOOK-1 are DONE (2026-11-29); NEXT UNIT:
-  PDF-COPY** (a "Copy chapter text" row in the Contents sheet), then
-  EPUB-VERIFY, SELECTION-READFROM.
-  (READFROM-1, CARET-1, FMT-1, FMT-2, MENU-1 and BOOK-1 are DONE — see
-  Completed Units.)
+  audit queue — **MENU-1 and BOOK-1 are DONE (2026-11-29); PDF-COPY is
+  DONE (2026-11-30 — see Completed Units); NEXT UNIT: EPUB-VERIFY**
+  (EPUB long-press selection → Copy survives), then SELECTION-READFROM,
+  then FMT-3 + FILE-PICKER-1.
+  (READFROM-1, CARET-1, FMT-1, FMT-2, MENU-1, BOOK-1 and PDF-COPY are
+  DONE — see Completed Units.)
 
 - **QUEUED: FILE-PICKER-1 — intermittent NPE in the file-picker import's
   copy path (found by the FMT-VERIFY-1 wave).** Two early picker imports
@@ -408,6 +409,16 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   the next occurrence self-classifies platform-vs-ours in logcat/the Logs
   screen — no speculative fix. Disposition: watch on any future picker
   pass; if it recurs, read the stack and fix as this unit.
+
+- **QUEUED: EPUB-JS-STACK-1 — one EPUB reload repeats `EpubReader JS ERROR:
+  Uncaught RangeError: Maximum call stack size exceeded` (found during the
+  PDF-COPY device pass).** logcat shows the error for the SAME book
+  (id 3e6c696d-cbbd-4496-9172-004591742a62, chapter=7) across app restarts
+  — it is not a startup race but a deterministic recursion in reader.js
+  (the applyFontSettings/applyLayoutSettings family re-entering itself via
+  the bridge is the suspect; the reader still renders, so it is cosmetic
+  today). Fix as its own unit before EPUB-VERIFY depends on that book.
+  logcat tag: `EpubReader`.
 
 - **QUEUED: FMT-3 — mobi chapterization mis-anchors on TOC-carrying books**
   (found by the FMT-VERIFY-1 wave): calibre txt→mobi of a book whose source
@@ -1540,6 +1551,28 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-11-30 HANDOVER #5 (Unit PDF-COPY — code + device pass + commit
+  DONE).** Next unit: **EPUB-VERIFY** (A6 — an EPUB's long-press selection
+  must offer Copy and survive it: reader.js looks correct, the pass is a
+  10-minute device check), then SELECTION-READFROM (the user's read-from-here
+  ask in the EPUB/DOC WebView selection menu — needs a custom action mode +
+  a reader.js bridge), then FMT-3 + FILE-PICKER-1. Watch EPUB-JS-STACK-1
+  first: the `EpubReader JS ERROR: Uncaught RangeError` repeat for one EPUB
+  may block a clean EPUB-VERIFY pass (queued in In Flight).
+  Device left: Books shelf, search field EMPTY, nothing playing, Nano Edge
+  engine selected + Ready; the PDF-COPY duplicate card deleted (one
+  the-shadow-of-the-torturer-gene-wolfe.pdf copy remains in the FMT-VERIFY-1
+  corpus position) and the nano scratch note untouched. Waydroid session
+  RUNNING; the container STOPPED once this session and a plain
+  `waydroid session stop` + `show-full-ui` restart recovered it (adb needed
+  a fresh `connect` afterwards, and /tmp/sn_ui.py had to be rewritten from
+  this entry — it lives in /tmp and does not survive). Reader chrome facts
+  re-confirmed this pass: the reader Back button is (38,81) and the Contents
+  button is (1883,81), but BOTH are dead while the contents sheet is open —
+  tap the scrim above the sheet first, then Back; the 2.5 s undo-snackbar
+  and IME-shifts-dialog traps from HANDOVER #4 still hold. RAM discipline and
+  the `-Psplits=true assembleDebug` build invocation unchanged.
+
 - **2026-11-29 HANDOVER #4 (FMT-VERIFY-1 wave CLOSED — FMT-1 commit
   1998c0a + FMT-2 commit c9eccbe; device passes for all 11 formats DONE;
   MENU-1 (commit 12c33b8) and BOOK-1 also DONE this session).** Next
@@ -1860,6 +1893,46 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-30 — Unit PDF-COPY: the PDF reader's Contents sheet gained a
+  "Copy chapter text" row (audit A3) — DONE (Waydroid-verified
+  end-to-end; 447/447 green, x86_64 APK rebuilt + installed).** A PDF's
+  pages are rendered as BITMAPS, so the page surface has no selectable text
+  and nothing on it can be copied — the audit's A3 gap. The text itself
+  already existed (the embedded text layer, or ML Kit OCR when there is
+  none, cached by the speech path) — only the copy path was missing. Fix:
+  a `Copy chapter text` ListItem in the PDF Contents sheet, below the
+  Force-OCR row, which resolves the chapter the reader is currently on
+  (`pageIndex in chapter.startPage..chapter.endPage`) and calls the new
+  `SpeechnotesViewModel.copyChapterText(book, chapterIndex)` — a suspend
+  fun that reuses `chapterText` (so the copied text is the SAME text the
+  speech path speaks, sharing its extraction cache) and puts it on the
+  system clipboard under the chapter label. UX note: the reader has no
+  toast host (the app's snackbar is rendered by the notes list only), so
+  the first implementation's `vm.showToast` was invisible in the reader;
+  the method returns the result STRING instead and the sheet shows it
+  inline in the row's supporting text (primary color), which also keeps
+  the work off the tap path. The row defaults to "Copies the words of the
+  chapter you're on — PDF pages are images." and reads
+  "No text found in this chapter." when a chapter has no extractable text.
+  Device evidence: on the-shadow-of-the-torturer-gene-wolfe.pdf (PDF · 3
+  chapters, 190 pages) the row flipped from the hint to **"Copied 1050
+  characters"**, and the clipboard was proven to hold the real text by
+  PASTING it back into the shelf search field (the book's copyright page:
+  "A Gollancz eBook / Copyright © 1980 by Gene Wolf… / ISBN13:
+  978-0-09-926320-3"). The duplicate the-shadow-of-the-torturer-gene-wolfe
+  card left by the earlier import attempts was deleted via the BOOK-1
+  long-press menu (Delete → confirm) and the search filter cleared, so the
+  shelf is back to the FMT-VERIFY-1 corpus. Two unrelated device findings
+  during this pass, both recorded as queue items rather than fixed here:
+  (1) logcat repeats `EpubReader JS ERROR: Uncaught RangeError: Maximum
+  call stack size exceeded` for one EPUB (queued as EPUB-JS-STACK-1 —
+  reader.js `applyFontSettings`-family recursion is the suspect, seen at
+  the same chapter across restarts so it is NOT a startup race), and
+  (2) a Waydroid input quirk, not a product bug: ~99 of 100 injected DEL
+  keyevents are swallowed by a focused multiline Compose TextField, so a
+  long paste can only be cleared by a process restart (the in-memory
+  filter clears on relaunch).
 
 - **2026-11-29 — Unit BOOK-1: book cards gained a long-press menu with
   Send with BookDrop, Add a goal and Delete (audit A5) — DONE

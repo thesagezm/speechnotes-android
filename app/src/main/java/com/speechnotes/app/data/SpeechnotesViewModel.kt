@@ -1689,6 +1689,28 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         }
     }
 
+    /**
+     * PDF-COPY (audit A3): copy a chapter's words to the clipboard. A PDF's
+     * pages are rendered as BITMAPS, so the page surface has no selectable
+     * text and nothing on it can be copied — this is the copy path for a
+     * PDF's text (the embedded text layer, or OCR when there's none).
+     * Reuses chapterText, so the copied text is the SAME text the speech
+     * path speaks and the extraction cache is shared.
+     *
+     * Returns the message to SHOW — the reader has no toast host (the
+     * app's toast is rendered by the notes list), so the caller puts the
+     * result on screen itself.
+     */
+    suspend fun copyChapterText(book: Book, chapterIndex: Int): String {
+        val text = chapterText(book, chapterIndex)
+        if (text.isNullOrBlank()) return "No text found in this chapter."
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            ?: return "Clipboard unavailable."
+        val label = book.chapters.getOrNull(chapterIndex)?.label ?: book.title
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+        return "Copied ${text.length} characters"
+    }
+
     /** The on-disk extension of a book's original file (m4b/m4a/mp4/mp3 share the audio folder). */
     /**
      * ML Kit text recognition over a PDF page range. Renders each page to a
