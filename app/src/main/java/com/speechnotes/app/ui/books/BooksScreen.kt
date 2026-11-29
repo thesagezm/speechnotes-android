@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -95,6 +98,9 @@ fun BooksScreen(
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var openBook by remember { mutableStateOf<Book?>(null) }
     var pendingDelete by remember { mutableStateOf<Book?>(null) }
+    // BOOK-1: the card's long-press "Add a goal" opens the goal editor with
+    // THIS book pre-chosen (iOS GoalEditorView's presetBook).
+    var goalBook by remember { mutableStateOf<Book?>(null) }
     // The book detail sheet's "Send with BookDrop" action.
     var bookDropSendBook by remember { mutableStateOf<Book?>(null) }
 
@@ -208,6 +214,8 @@ fun BooksScreen(
                             book = book,
                             onOpen = { openBook = book },
                             onDelete = { pendingDelete = book },
+                            onSend = { bookDropSendBook = book },
+                            onAddGoal = { goalBook = book },
                         )
                     }
                 }
@@ -256,6 +264,14 @@ fun BooksScreen(
                 openBook = null
                 pendingDelete = book
             },
+        )
+    }
+
+    goalBook?.let { book ->
+        com.speechnotes.app.ui.stats.GoalEditorSheet(
+            vm = vm,
+            presetBook = book,
+            onDismiss = { goalBook = null },
         )
     }
 
@@ -432,7 +448,13 @@ private fun EmptyBooks() {
  * gradient block even though the artwork was right there.
  */
 @Composable
-private fun BookCoverCard(book: Book, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun BookCoverCard(
+    book: Book,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onSend: () -> Unit = {},
+    onAddGoal: () -> Unit = {},
+) {
     val cover = remember(book.id) { AppFiles.bookCoverFile(book.id) }
     val coverExists = remember(book.id, book.hasCover, cover.lastModified()) {
         book.hasCover && cover.isFile && cover.length() > 0
@@ -440,10 +462,19 @@ private fun BookCoverCard(book: Book, onOpen: () -> Unit, onDelete: () -> Unit) 
     // An unreadable book explains itself on the card instead of looking
     // normal (iOS BookGridCard.metaLine parity).
     val errorText = book.importError
+    // BOOK-1: the card's long-press menu (iOS BooksView.swift:236-250 —
+    // Send with BookDrop, Add a goal, Delete).
+    var showMenu by remember { mutableStateOf(false) }
     Box {
         Card(
-            onClick = onOpen,
-            modifier = Modifier.aspectRatio(0.68f),
+            modifier = Modifier
+                .aspectRatio(0.68f)
+                // Card(onClick=…) only fires on primary taps — the long-press
+                // needs its own pipeline (the notes row's pattern).
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = { showMenu = true },
+                ),
             shape = MaterialTheme.shapes.medium,
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -598,6 +629,20 @@ private fun BookCoverCard(book: Book, onOpen: () -> Unit, onDelete: () -> Unit) 
                     tint = MaterialTheme.colorScheme.error,
                 )
             }
+        }
+        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+            DropdownMenuItem(
+                text = { Text("Send with BookDrop") },
+                onClick = { showMenu = false; onSend() },
+            )
+            DropdownMenuItem(
+                text = { Text("Add a goal") },
+                onClick = { showMenu = false; onAddGoal() },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete") },
+                onClick = { showMenu = false; onDelete() },
+            )
         }
     }
 }

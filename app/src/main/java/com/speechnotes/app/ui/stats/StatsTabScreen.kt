@@ -723,17 +723,25 @@ private fun GoalsSection(vm: SpeechnotesViewModel) {
     }
 }
 
-/** Create/edit sheet: book picker (create only) + start/deadline dates. */
+/**
+ * Create/edit sheet: book picker (create only) + start/deadline dates.
+ *
+ * Public (not private) since the BOOKS shelf opens it too: BOOK-1 gives
+ * every book card a long-press menu with "Add a goal", and iOS's
+ * GoalEditorView takes the same `presetBook` — the book is pre-chosen
+ * and the picker section hides (ReadingGoalsView.swift:450-500).
+ */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun GoalEditorSheet(
+fun GoalEditorSheet(
     vm: SpeechnotesViewModel,
     existing: ReadingGoal? = null,
+    presetBook: Book? = null,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
 ) {
     val books by vm.books.books.collectAsState()
-    var selectedBook by remember { mutableStateOf<Book?>(null) }
+    var selectedBook by remember(presetBook?.id) { mutableStateOf<Book?>(presetBook) }
     var startDate by remember {
         mutableLongStateOf(System.currentTimeMillis())
     }
@@ -747,7 +755,7 @@ private fun GoalEditorSheet(
                 style = MaterialTheme.typography.titleLarge,
             )
             Spacer(Modifier.height(12.dp))
-            if (existing == null) {
+            if (existing == null && presetBook == null) {
                 Text("Book", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(4.dp))
                 LazyColumn(modifier = Modifier.height(220.dp)) {

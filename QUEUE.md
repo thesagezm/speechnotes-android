@@ -132,7 +132,8 @@ Handover ("HARRY1 CLOSE-OUT").
    end-to-end). Remaining, in order: ~~A2 read-along copy (SEL-2)~~ SHIPPED
    (SEL-1 same-day, SEL-2 closed 2026-11-28 — see Completed Units), ~~A4
    notes menu Delete+Share~~ SHIPPED (MENU-1, 2026-11-29 — see Completed
-   Units), A5 book long-press + Add-a-goal (BOOK-1), A3
+   Units), ~~A5 book long-press + Add-a-goal~~ SHIPPED (BOOK-1,
+   2026-11-29 — see Completed Units), A3
    PDF copy chapter text (PDF-COPY), A6 EPUB long-press-copy device verify
    (EPUB-VERIFY).
 0. **2026-11-18/19 — NANO EDGE TTS (user): "implement nano-edge-tts as part
@@ -390,11 +391,11 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   text would have spoken NOTHING, a no-root fragment), docx (normalized
   EPUB renders + speaks full text: 799 chars across 7 chunks). Divergences
   recorded below; FMT-3 + FILE-PICKER-1 queued below. Next: the standing
-  audit queue — **MENU-1 is DONE (2026-11-29); NEXT UNIT: BOOK-1**
-  (book-card long-press menu + "Add a goal"), then PDF-COPY, EPUB-VERIFY,
-  SELECTION-READFROM.
-  (READFROM-1, CARET-1, FMT-1, FMT-2 and MENU-1 are DONE — see Completed
-  Units.)
+  audit queue — **MENU-1 and BOOK-1 are DONE (2026-11-29); NEXT UNIT:
+  PDF-COPY** (a "Copy chapter text" row in the Contents sheet), then
+  EPUB-VERIFY, SELECTION-READFROM.
+  (READFROM-1, CARET-1, FMT-1, FMT-2, MENU-1 and BOOK-1 are DONE — see
+  Completed Units.)
 
 - **QUEUED: FILE-PICKER-1 — intermittent NPE in the file-picker import's
   copy path (found by the FMT-VERIFY-1 wave).** Two early picker imports
@@ -1541,9 +1542,10 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 - **2026-11-29 HANDOVER #4 (FMT-VERIFY-1 wave CLOSED — FMT-1 commit
   1998c0a + FMT-2 commit c9eccbe; device passes for all 11 formats DONE;
-  MENU-1 also DONE this session).** Next unit: **BOOK-1** (book-card
-  long-press menu + "Add a goal"), then PDF-COPY / EPUB-VERIFY /
-  SELECTION-READFROM, then FMT-3 + FILE-PICKER-1 (queued in In Flight).
+  MENU-1 (commit 12c33b8) and BOOK-1 also DONE this session).** Next
+  unit: **PDF-COPY** (a "Copy chapter text" row in the Contents sheet),
+  then EPUB-VERIFY / SELECTION-READFROM, then FMT-3 + FILE-PICKER-1
+  (queued in In Flight).
   Device left: Notes list, search field EMPTY, nothing playing, Nano Edge
   engine selected + Ready, the nano scratch note ("Hello from nano edge,
   the sixth engine.", 16 words) intact with its ORIGINAL title (the
@@ -1858,6 +1860,30 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-29 — Unit BOOK-1: book cards gained a long-press menu with
+  Send with BookDrop, Add a goal and Delete (audit A5) — DONE
+  (Waydroid-verified end-to-end; 447/447 green, x86_64 APK rebuilt +
+  installed).** iOS gives every shelf card a context menu with exactly
+  those three items (BooksView.swift:236-250). Android had NO long-press
+  surface on book cards at all — the detail sheet covered Read /
+  Read from here / Send with BookDrop / Delete book, and the audit's
+  "Add a goal" entry point was missing outright. Fix: the cover card
+  moved from `Card(onClick=…)` to `Card + combinedClickable` (the
+  notes row's pattern — Card(onClick) only fires on primary taps) and
+  carries a DropdownMenu with the three iOS actions. "Add a goal" opens
+  the reading-goal editor with THAT book pre-chosen: GoalEditorSheet
+  (previously private to the Stats tab) is now public and takes iOS's
+  `presetBook` — the book is selected and the picker section HIDES,
+  exactly as iOS's GoalEditorView does (ReadingGoalsView.swift:450-500).
+  Send with BookDrop and Delete reuse the existing sheet + confirm-dialog
+  paths. Device evidence: long-press on a shelf card dumped the three
+  items; "Add a goal" opened "New Reading Goal" with no book picker
+  (Start reading: Nov 29 / Finish by: Dec 29) and Create Goal enabled;
+  the created goal appeared in the Stats tab's Reading goals section
+  ("Field Notes — 0% — On track · 30d left") and was deleted afterwards
+  to leave the device clean; "Delete" raised the existing "Delete
+  "Field Notes"?" confirm dialog (cancelled).
 
 - **2026-11-29 — Unit MENU-1: the notes row's long-press menu gained
   Rename…, Share and Delete (audit A4) — DONE (Waydroid-verified
