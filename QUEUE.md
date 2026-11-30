@@ -135,7 +135,17 @@ Handover ("HARRY1 CLOSE-OUT").
 Units), ~~A5 book long-press + Add-a-goal~~ SHIPPED (BOOK-1,
    2026-11-29 — see Completed Units), ~~A3 PDF copy chapter text~~
    SHIPPED (PDF-COPY, 2026-11-30 — see Completed Units), A6
-   EPUB long-press-copy device verify (EPUB-VERIFY).
+   EPUB long-press-copy device verify — ATTEMPTED 2026-11-30, still OPEN.
+   The pass is inconclusive, not failed: the image's touch injection
+   cannot trigger a text-selection gesture on ANY surface (control-verified
+   on a stock system EditText and a Compose TextField — both negative —
+   while `combinedClickable` long-press menus DO fire, which is how this
+   session's device passes work). Code path is clean by inspection:
+   reader.js early-returns on a non-collapsed selection instead of
+   toggling the chrome, the WebView has no long-click consumer, and
+   neither reader.js, docreader.js nor epub.min.js sets
+   user-select:none/-webkit-touch-callout. Needs ONE MANUAL device check
+   (long-press EPUB text → system action mode → Copy).
 0. **2026-11-18/19 — NANO EDGE TTS (user): "implement nano-edge-tts as part
    of the speech engines… fork/copy extensively from speechnotes-linux (not
    [linux-]rust)".** ADDRESSED as **Units NANO-1 + NANO-2** (see In Flight):
@@ -392,9 +402,11 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   EPUB renders + speaks full text: 799 chars across 7 chunks). Divergences
   recorded below; FMT-3 + FILE-PICKER-1 queued below. Next: the standing
   audit queue — **MENU-1 and BOOK-1 are DONE (2026-11-29); PDF-COPY is
-  DONE (2026-11-30 — see Completed Units); NEXT UNIT: EPUB-VERIFY**
-  (EPUB long-press selection → Copy survives), then SELECTION-READFROM,
-  then FMT-3 + FILE-PICKER-1.
+  DONE (2026-11-30 — see Completed Units); EPUB-VERIFY ATTEMPTED and
+  INCONCLUSIVE (see the A6 entry in User Feedback Pending — it needs one
+  MANUAL device check); NEXT UNIT: FMT-3** (mobi TOC-anchor
+  mis-chapterization — a JVM-testable unit that needs no device), then
+  SELECTION-READFROM, then FILE-PICKER-1.
   (READFROM-1, CARET-1, FMT-1, FMT-2, MENU-1, BOOK-1 and PDF-COPY are
   DONE — see Completed Units.)
 
@@ -1551,27 +1563,38 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
-- **2026-11-30 HANDOVER #5 (Unit PDF-COPY — code + device pass + commit
-  DONE).** Next unit: **EPUB-VERIFY** (A6 — an EPUB's long-press selection
-  must offer Copy and survive it: reader.js looks correct, the pass is a
-  10-minute device check), then SELECTION-READFROM (the user's read-from-here
-  ask in the EPUB/DOC WebView selection menu — needs a custom action mode +
-  a reader.js bridge), then FMT-3 + FILE-PICKER-1. Watch EPUB-JS-STACK-1
-  first: the `EpubReader JS ERROR: Uncaught RangeError` repeat for one EPUB
-  may block a clean EPUB-VERIFY pass (queued in In Flight).
+- **2026-11-30 HANDOVER #5b (EPUB-VERIFY ATTEMPTED — inconclusive; no code,
+  no commit).** Next unit: **FMT-3** (mobi TOC-anchor mis-chapterization —
+  a JVM-testable logic unit, no device needed), then SELECTION-READFROM,
+  then FILE-PICKER-1 (watch), then A6's manual device check whenever the
+  device is in human hands. **Tooling limitation found this session (durable
+  — do not re-litigate): on this Waydroid image the touch injection
+  (`input touchscreen swipe x y x y <ms>`, incl. motionevent DOWN/UP and
+  1-px-swipe variants) CANNOT trigger a text-selection gesture on ANY
+  surface. Control-tested: a stock system EditText (Settings search) and a
+  Compose TextField (the rename dialog) show NO selection toolbar and NO word
+  selection on long-press or double-tap, while `combinedClickable`
+  long-press menus DO fire (that is how the menu-based device passes work).
+  Practical consequences: (a) anything whose device check needs a selection
+  action mode (A6 EPUB long-press-copy, SELECTION-READFROM) cannot be
+  automated here — it needs a manual check on real hardware; (b) a negative
+  selection result on this device is NOT evidence of a defect.
   Device left: Books shelf, search field EMPTY, nothing playing, Nano Edge
-  engine selected + Ready; the PDF-COPY duplicate card deleted (one
-  the-shadow-of-the-torturer-gene-wolfe.pdf copy remains in the FMT-VERIFY-1
-  corpus position) and the nano scratch note untouched. Waydroid session
-  RUNNING; the container STOPPED once this session and a plain
+  engine selected + Ready, the FMT-VERIFY-1 corpus intact (one
+  the-shadow-of-the-torturer-gene-wolfe.pdf copy; the duplicate was deleted
+  during PDF-COPY), nano scratch note untouched. Waydroid session RUNNING;
+  the container STOPPED once this session and a plain
   `waydroid session stop` + `show-full-ui` restart recovered it (adb needed
-  a fresh `connect` afterwards, and /tmp/sn_ui.py had to be rewritten from
-  this entry — it lives in /tmp and does not survive). Reader chrome facts
-  re-confirmed this pass: the reader Back button is (38,81) and the Contents
-  button is (1883,81), but BOTH are dead while the contents sheet is open —
-  tap the scrim above the sheet first, then Back; the 2.5 s undo-snackbar
-  and IME-shifts-dialog traps from HANDOVER #4 still hold. RAM discipline and
-  the `-Psplits=true assembleDebug` build invocation unchanged.
+  a fresh `connect` afterwards, and /tmp/sn_ui.py — recreated from
+  HANDOVER #5's spec — lived again). APP DELIVERED: x86_64 + arm64 debug
+  APKs copied to ~/speechnotes-apks/ (speechnotes-0.1.5-x86_64-debug.apk,
+  speechnotes-0.1.5-arm64-v8a-debug.apk) for the user, plus the gradle
+  outputs under app/build/outputs/apk/debug/. RAM discipline and the
+  `-Psplits=true assembleDebug` build invocation unchanged.
+
+- **2026-11-30 HANDOVER #5 (Unit PDF-COPY — code + device pass + commit
+  DONE).** Next unit: **FMT-3**, then SELECTION-READFROM, then
+  FILE-PICKER-1; A6 needs the manual check described in #5b.
 
 - **2026-11-29 HANDOVER #4 (FMT-VERIFY-1 wave CLOSED — FMT-1 commit
   1998c0a + FMT-2 commit c9eccbe; device passes for all 11 formats DONE;
