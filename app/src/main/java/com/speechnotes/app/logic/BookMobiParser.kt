@@ -98,15 +98,14 @@ object BookMobiParser {
         val html = decodeText(body.copyOf(bodyLength), header.codepage)
 
         // The prepared markup first (the head/style bodies and pagebreaks
-        // go), then the images: the chapter walk below sees the rewritten
-        // `<img src>`, and the pool holds only what the walk will reference.
+        // go): the heading/flow chapter paths walk it. The book's own
+        // contents is read from the RAW text — see chaptersOf.
         val prepared = prepare(html)
-        val (displayHtml, images) = extractImages(prepared, pdb, header, base)
         // The book's own table of contents, from its index records. Read
         // BEFORE the chapter paths so they can cut at the publisher's
         // offsets; empty for a book that carries no index.
         val toc = tableOfContents(pdb, header, base)
-        val (list, bookToc) = chaptersOf(displayHtml, header.isKf8, toc)
+        val (list, bookToc, images) = chaptersOf(html, prepared, header.isKf8, toc, pdb, header, base)
         if (list.isEmpty()) {
             throw BookDocError.Malformed("no readable text in the Mobipocket book")
         }
@@ -126,7 +125,7 @@ object BookMobiParser {
         )
     }
 
-    /** True when [data] looks like a Mobipocket book — cheap enough for an
+/** True when [data] looks like a Mobipocket book — cheap enough for an
      *  extension sniff, and it rejects a `.mobi` that is really a ZIP. The
      *  `.pdb` extension is shared with every other Palm-era format, so the
      *  import path gates on this before handing a `.pdb` over. */
@@ -1150,9 +1149,25 @@ object BookMobiParser {
         header: MobiHeader,
         base: Int,
     ): Pair<String, List<BookImage>> {
-        val firstResource = 1 + header.textRecordCount
         val pool = ArrayList<BookImage>()
         val poolByRecord = HashMap<Int, Int>()
+        return extractImages(html, pdb, header, base, pool, poolByRecord) to pool
+    }
+
+    /** The rewrite itself, into a SHARED pool: the contents path resolves
+     *  each segment's references into ONE book-wide pool (in first-use
+     *  order, across segments), so a byte-for-byte cut of the raw text
+     *  cannot split an image's first use from its name. Returns the
+     *  rewritten markup; the pool grows in place. */
+    private fun extractImages(
+        html: String,
+        pdb: PalmDatabase,
+        header: MobiHeader,
+        base: Int,
+        pool: MutableList<BookImage>,
+        poolByRecord: MutableMap<Int, Int>,
+    ): String {
+        val firstResource = 1 + header.textRecordCount
         val bytes = html.toByteArray(Charsets.UTF_8)
         // The walk's indices are BYTE offsets; the rewrite copies byte ranges
         // directly (decoding only the small `<img …>` tags), so a 5 MB book
@@ -1185,7 +1200,7 @@ object BookMobiParser {
             tagOut += ">"
             rewritten.write(tagOut.toByteArray(Charsets.UTF_8))
         }
-        return String(rewritten.toByteArray(), Charsets.UTF_8) to pool
+        return String(rewritten.toByteArray(), Charsets.UTF_8)
     }
 
     /** The next `<img` tag at or after [from] — `img` as a whole tag name,
@@ -1342,37 +1357,77 @@ object BookMobiParser {
      *  * **The book's own contents** comes first when the index carried two
      *    or more placeable entries: the publisher's own contents page is
      *    the authority on where chapters start and what they are called.
+     *    Its offsets are coordinates in the RAW decompressed text, so this
+     *    path cuts the RAW text (see [tocChapters]) and hands each segment
+     *    through [prepare] and the image rewrite itself.
      *  * **KF8 rawML** is a sequence of XHTML "flows" — `<html>…</html>` —
      *    and a reference book's flows carry 165 h1s and 265 h2s. The flow
      *    boundary is the book's own structure; a flow's title is its first
      *    h1, or its `epub:type` for front matter.
      *  * **MOBI6** keeps the heading rule: chapters at level-1/2 headings,
      *    h3+ staying inside as prose. A book with no headings at all
-     *    chunks into bounded spans of paragraphs. */
-    private fun chaptersOf(prepared: String, isKf8: Boolean, toc: List<TocEntry>): Pair<List<Pair<String?, String>>, List<BookToc>> {
+     *    chunks into bounded spans of paragraphs.
+     *
+     *  The image pool comes back with the chapters: the contents path pools
+     *  per segment (one book-wide pool, first-use order), the other paths
+     *  pool once over the whole prepared text. */
+    private fun chaptersOf(
+        rawHtml: String,
+        prepared: String,
+        isKf8: Boolean,
+        toc: List<TocEntry>,
+        pdb: PalmDatabase,
+        header: MobiHeader,
+        base: Int,
+    ): Triple<List<Pair<String?, String>>, List<BookToc>, List<BookImage>> {
         if (toc.size >= 2) {
-            val (list, rows) = tocChapters(prepared, toc)
-            if (list.isNotEmpty()) return list to rows
+            val pool = ArrayList<BookImage>()
+            val poolByRecord = HashMap<Int, Int>()
+            val (list, rows) = tocChapters(rawHtml, toc, pdb, header, base, pool, poolByRecord)
+            if (list.isNotEmpty()) return Triple(list, rows, pool)
         }
+        val (displayHtml, images) = extractImages(prepared, pdb, header, base)
         val list = if (isKf8) {
-            val flows = kf8FlowChapters(prepared)
-            if (flows.isNotEmpty()) flows else headingChapters(prepared)
+            val flows = kf8FlowChapters(displayHtml)
+            if (flows.isNotEmpty()) flows else headingChapters(displayHtml)
         } else {
-            headingChapters(prepared)
+            headingChapters(displayHtml)
         }
         val rows = list.mapIndexed { index, (title, _) ->
             BookToc(title ?: "Chapter ${index + 1}", index, 0)
         }
-        return list to rows
+        return Triple(list, rows, images)
     }
 
-    /** Cuts chapters at the index's own byte offsets in the prepared text,
-     *  labelling each with the publisher's words. Offsets that fall inside
-     *  a tag are snapped forward to the next tag boundary, so a chapter
-     *  never opens mid-tag; entries whose offset cannot be placed are
-     *  dropped rather than guessed at. */
-    private fun tocChapters(prepared: String, toc: List<TocEntry>): Pair<List<Pair<String?, String>>, List<BookToc>> {
-        val bytes = prepared.toByteArray(Charsets.UTF_8)
+    /** Cuts chapters at the index's own byte offsets in the RAW decompressed
+     *  text, labelling each with the publisher's words. Offsets that fall
+     *  inside a tag are snapped forward to the next tag boundary, so a
+     *  chapter never opens mid-tag; entries whose offset cannot be placed
+     *  are dropped rather than guessed at.
+     *
+     *  FMT-3: the cut happens on the RAW bytes — the index's offsets are
+     *  coordinates in that stream, which is what a reader must cut at when
+     *  the markup's headings disagree with the publisher's contents page.
+     *  Cutting the PREPARED text at raw offsets was this parser's drift bug:
+     *  [prepare]'s skipped-element replacement SHRINKS the text (a
+     *  `<head>`/`<style>` block becomes one space, a `<mbp:pagebreak/>` two),
+     *  so every offset after the first skipped element landed early — inside
+     *  the PREVIOUS chapter's body. On a calibre book with a contents page
+     *  that came out as every chapter carrying the next chapter's heading
+     *  and the last chapter's body being the contents page itself. iOS's
+     *  reader documents the same trap in its tocChapters. Each segment is
+     *  prepared and image-resolved on its own, so the shrink can no longer
+     *  move a cut. */
+    private fun tocChapters(
+        raw: String,
+        toc: List<TocEntry>,
+        pdb: PalmDatabase,
+        header: MobiHeader,
+        base: Int,
+        pool: MutableList<BookImage>,
+        poolByRecord: MutableMap<Int, Int>,
+    ): Pair<List<Pair<String?, String>>, List<BookToc>> {
+        val bytes = raw.toByteArray(Charsets.UTF_8)
         // Placeable offsets only, in document order, deduplicated.
         val cuts = ArrayList<Triple<String, Int, Int>>() // (label, start, depth)
         for (entry in toc) {
@@ -1394,8 +1449,11 @@ object BookMobiParser {
             if (list.size >= MAX_CHAPTERS) break
             val end = cuts.getOrNull(index + 1)?.second ?: bytes.size
             if (end <= start) continue
+            // The RAW slice at the index's own coordinates, prepared and
+            // image-resolved per segment into the shared pool.
             val segment = String(bytes, start, end - start, Charsets.UTF_8)
-            val (_, html) = segmentChapter(items(segment), label)
+            val display = extractImages(prepare(segment), pdb, header, base, pool, poolByRecord)
+            val (_, html) = segmentChapter(items(display), label)
             if (html.isEmpty()) continue
             rows.add(BookToc(label, list.size, depth))
             // The publisher's label wins: it is what the contents page says.

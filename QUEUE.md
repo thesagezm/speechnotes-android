@@ -81,6 +81,25 @@ Handover ("HARRY1 CLOSE-OUT").
 
 ## User Feedback Pending
 
+0. **2026-11-30 — "i need the apks" + the reader's title bar stays up
+   when the IME opens (user, jumps the queue):** (a) the delivered APKs
+   predate FMT-3 — rebuild both splits after whatever is in flight lands
+   (see the delivery note in In Flight). (b) **In the BOOKS reader, when
+   the keyboard (IME) is on screen the (bottom) chapter bar hides itself,
+   but the TITLE bar stays up — iOS hides the title bar with it.** Queue
+   as **READER-IME-1**: the reader's Scaffold must observe the IME inset
+   and hide/drop the top bar the way the bottom bar already does, so the
+   keyboard covers only the reading surface. Root cause to confirm first:
+   the reader Scaffolds zero their content insets
+   (`contentWindowInsets = WindowInsets(0, 0, 0, 0)`) and handle the
+   status/navigation bars themselves, so nothing in them consumes the IME
+   — the chapter bar hides on its own scroll/tap-zone behaviour while the
+   title bar never does. Also worth checking in the same unit: where the
+   keyboard even comes up in the reader (the EPUB/DOC reader's search /
+   the PDF jump field — find the actual trigger before implementing), and
+   that the app-level `imePadding()` in `SpeechnotesApp.kt` is not double
+   -padding the route.
+
 0. **2026-11-20 → 27 — HANDOVER WAVE (user, three new asks, jumps the
    queue):** (1) **"add in BOTH notes and books, among the long-press/left-
    click options, an option to read from here — not just the way it is
@@ -404,9 +423,11 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   audit queue — **MENU-1 and BOOK-1 are DONE (2026-11-29); PDF-COPY is
   DONE (2026-11-30 — see Completed Units); EPUB-VERIFY ATTEMPTED and
   INCONCLUSIVE (see the A6 entry in User Feedback Pending — it needs one
-  MANUAL device check); NEXT UNIT: FMT-3** (mobi TOC-anchor
-  mis-chapterization — a JVM-testable unit that needs no device), then
-  SELECTION-READFROM, then FILE-PICKER-1.
+  MANUAL device check); **FMT-3 is DONE (2026-11-30, 448/448 — see
+  Completed Units)** — the next unit is READER-IME-1 (the user's live
+  request: hide the reader's title bar with the chapter bar when the IME
+  is up), then SELECTION-READFROM, then FILE-PICKER-1 (watch), then
+  FMT-4.
   (READFROM-1, CARET-1, FMT-1, FMT-2, MENU-1, BOOK-1 and PDF-COPY are
   DONE — see Completed Units.)
 
@@ -432,19 +453,78 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   today). Fix as its own unit before EPUB-VERIFY depends on that book.
   logcat tag: `EpubReader`.
 
-- **QUEUED: FMT-3 — mobi chapterization mis-anchors on TOC-carrying books**
-  (found by the FMT-VERIFY-1 wave): calibre txt→mobi of a book whose source
-  carries a "Table of Contents" page splits chapters at the TOC's title
-  strings, not the real headings — the device's corpus mobi has chapter 2
-  (labeled "Chapter Two — The River") whose html STARTS with "Chapter Three
-  — The Letter", and chapter 3's body IS the TOC page. Labels come out
-  right; bodies are shifted one anchor late (BookMobiParser's anchor flow —
-  headings matched anywhere in the text stream, TOC occurrences included).
-  Needs: anchor at heading occurrences AFTER the previous chapter's start
-  (or past the TOC page), a corpus mobi WITH a TOC in the JVM tests, and a
-  real-world mobi spot-check before/after. Evidence: XhtmlTextTest-era
-  repro output logged in the FMT-2 Completed entry (mobi ch0/ch1/ch2 html
-  dumps).
+- **FMT-3: COMPLETE (2026-11-30).** Root cause was NOT anchor matching —
+  it was a coordinate-system bug. `BookMobiParser.parse` precomputes
+  `prepare(html)` (head/script/style bodies → " ", `<mbp:pagebreak/>` →
+  "\n\n") for the heading/flow paths, but the publisher's TOC (CNCX)
+  offsets are RAW-text byte coordinates. The old `chaptersOf` cut the
+  PREPARED text at RAW offsets, so every cut drifted backwards by
+  whatever bytes prepare() had removed before it — measured on the-road:
+  152 bytes, and every cut landed inside the PREVIOUS chapter's body
+  (chapter 1 opened on "Chapter Three — The Letter"; chapter 2's body was
+  the contents page itself). That is exactly the wave's report. Fix:
+  `chaptersOf` now takes both the raw and the prepared text, and when the
+  TOC applies (>= 2 entries) `tocChapters` cuts the RAW bytes (at the
+  snapped offsets) and then `prepare`s each segment on its own, with one
+  shared image pool keyed by record index so a segment's `<img
+  recindex=>`/`kindle:embed:` resolves exactly once and in first-use
+  order (`extractImages` gained a pool overload; the old signature
+  delegates to it). iOS (MobiParser.swift's tocChapters) documents the
+  same trap ("we cut the RAW text — cutting prepared text drifts every
+  offset by prepare()'s difference"), so Android now matches the
+  reference. Corrigendum: the Rust sibling (sn-doc mobi.rs's
+  `toc_chapters`) still cuts the PREPARED text — the bug is a shared,
+  still-open defect there; queued as **FMT-3-RUST-1** below. Evidence:
+  448/448 green (was 447/447). New synthetic pin
+  `tocOffsetsAreRawTextCoordinatesNotPreparedOnes` (BookMobiParserTest) —
+  a fixture whose text SHRINKS under prepare() (the `<head>`/`<style>`
+  block + two pagebreaks cost real bytes) with a three-entry TOC at the
+  raw heading offsets, asserting chapter k's body does not contain
+  chapter k±1's text; every other fixture in the family is raw ==
+  prepared, which is why this slipped through. Corpus pins updated in
+  CalibreRealFileTest (both were previously pinning the buggy shape):
+  `aRealCalibreHybridMobiParses` now asserts the next chapter's heading
+  does NOT leak into the body (it did — the "the reference's filepos
+  shape" comment was wrong; the reference's shape was ours), and
+  `aRealCalibreAzw3Parses` now pins THREE publisher-cut chapters (was
+  pinned at 2 — the third cut had been landing inside the trailing
+  contents flow) with "river ran backwards" in chapter 2 and "Dear
+  stranger" in chapter 3. Real-file evidence: the-road.mobi and
+  the-road.azw3 both yield 3 clean chapters: ch0 = gate prose ("farmer
+  watched…"), ch1 = the river prose, ch2 = the letter prose + the file's
+  own trailing contents page (the last cut runs to EOF, and the azw3's
+  text after `</ul>` carries a bare, un-wrapped CSS block — the tail of
+  chapter 2 in BOTH the old and the new split, so it is pre-existing and
+  NOT a regression; queued as **FMT-4** below). Device spot-check still
+  owed: re-import one corpus mobi on Waydroid and confirm the reader's
+  chapter list and bodies — the parse layer is proven, the device path is
+  not (fold into the next books wave). **NEXT UNIT: READER-IME-1** (the
+  user's live request, 2026-11-30 — in the BOOKS reader the IME hides the
+  bottom chapter bar but NOT the title bar, which iOS hides; see User
+  Feedback Pending item 0), then SELECTION-READFROM, then FILE-PICKER-1
+  (watch), then FMT-4 / FMT-3-RUST-1 as their own units.
+
+- **QUEUED: FMT-3-RUST-1 — the Rust sibling cuts the TOC at PREPARED
+  coordinates too.** `~/code/speechnotes-linux-rust/crates/sn-doc/src/
+  mobi.rs`'s `toc_chapters` still slices `prepare`d text at raw offsets
+  (its test comment says the cut lands "just before Chapter Two", which
+  is the drift), so speechnotes-linux mis-chapterizes the same corpus
+  book. Own unit in the Rust repo, mirroring this fix, with the same
+  152-byte-shift evidence. Recorded here so the port-drift is visible
+  from either side.
+
+- **QUEUED: FMT-4 — a calibre mobi/azw3's LAST chapter carries the file's
+  own contents page and bare CSS.** The publisher's last contents entry
+  has no successor, so its segment legitimately runs to EOF — but calibre
+  emits an inline "Table of Contents" flow (and, for the azw3, a
+  `<style>`-less CSS block) after the final chapter. It appears in
+  chapter 3's html in BOTH the old and the new split (pre-existing, not
+  an FMT-3 regression), and it reaches TTS as spoken text. Candidate
+  fixes to weigh as its own unit: drop the trailing contents page from a
+  TOC-cut last chapter (match the entries' title strings), or let the
+  last segment stop at the last chapter's first heading-looking
+  paragraph. Do NOT fold into FMT-3 (already landed) — the speech path
+  says a handful of extra words out loud, which is cosmetic.
 
 - **QUEUED (from the READFROM-1 session): SELECTION-READFROM — the
   EPUB/DOC WebView selection menu has no "Read from here".** Android's
@@ -1563,6 +1643,20 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-11-30 HANDOVER #6 (Unit FMT-3 — code + JVM verification + commit
+  DONE; LIVE user ask: the reader's title bar under the IME).** Next
+  unit: **READER-IME-1** — the user reported that in the BOOKS reader, when
+  the keyboard is up the chapter bar hides but the TITLE bar stays up
+  ("i want the title bar to also hide the way it do on ios when ita the
+  screen in books"). Implement + device-verify, then SELECTION-READFROM,
+  then FILE-PICKER-1 (watch), then FMT-4 / FMT-3-RUST-1. FMT-3 landed as a
+  raw-cut/per-segment-prepare rewrite of `tocChapters` (see Completed
+  Units); the parse layer is JVM-proven but NOT yet device-checked — fold
+  the spot-check (re-import a corpus mobi and read it) into the next books
+  wave. 448/448 green. **APKs still owed to the user** — the delivered pair
+  (speechnotes-0.1.5-*-debug.apk) predates FMT-3; rebuild both splits right
+  after READER-IME-1 (the user asked for the apks in the same message).
+
 - **2026-11-30 HANDOVER #5b (EPUB-VERIFY ATTEMPTED — inconclusive; no code,
   no commit).** Next unit: **FMT-3** (mobi TOC-anchor mis-chapterization —
   a JVM-testable logic unit, no device needed), then SELECTION-READFROM,
@@ -1916,6 +2010,44 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-30 — Unit FMT-3: mobi/azw3 TOC-cut chapters drifted into the
+  wrong bodies — DONE (JVM-verified; 448/448 green, was 447/447).** The
+  wave's report ("chapter 2 starts with Chapter Three's heading; chapter
+  3's body is the TOC page") looked like an anchor-matching problem and is
+  in fact a coordinate-system bug: `BookMobiParser.parse` already ran
+  `prepare(html)` (head/script/style bodies → one space, pagebreaks → a
+  blank line) for the heading/flow paths, and the old `chaptersOf` cut
+  the PREPARED text at the publisher's TOC offsets — which are RAW-text
+  byte coordinates. On the-road every cut therefore drifted 152 bytes
+  early and landed inside the previous chapter's body, so each chapter
+  ended with the next chapter's heading text and chapter two's body was
+  the contents page itself. Fix (the shape iOS's `MobiParser.tocChapters`
+  documents at length): `chaptersOf` now takes the raw text alongside the
+  prepared one, and when the book's TOC applies (`>= 2` entries)
+  `tocChapters` cuts the RAW bytes at the snapped offsets and then
+  prepares each segment on its own, with ONE shared image pool (keyed by
+  record index) so an `<img recindex=>`/`kindle:embed:` resolves exactly
+  once and in first-use order — `extractImages` gained the pool overload
+  and the old signature delegates. The fallback paths (KF8 flows,
+  headings, whole-text) are unchanged; the heading path still reads the
+  prepared text, which is what it always wanted. Two new pins: the
+  synthetic `tocOffsetsAreRawTextCoordinatesNotPreparedOnes`
+  (BookMobiParserTest) uses a fixture whose text SHRINKS under prepare()
+  and asserts every chapter's body holds only its own text, and both
+  CalibreRealFileTest corpus pins were rewritten because they were
+  pinning the buggy shape — `aRealCalibreHybridMobiParses` now asserts
+  the next chapter's heading does NOT leak into the body, and
+  `aRealCalibreAzw3Parses` pins THREE publisher-cut chapters (was pinned
+  at 2), with "river ran backwards" in chapter 2 and "Dear stranger" in
+  chapter 3. Real-file evidence: the-road.mobi and the-road.azw3 both
+  split into three clean chapters (gate prose / river prose / letter
+  prose), each title now matching its own body. The Rust sibling still
+  carries the same defect (queued as FMT-3-RUST-1), and the trailing
+  contents page + bare CSS in the last chapter are recorded as FMT-4
+  (pre-existing, cosmetic, not a regression). The device spot-check
+  (re-import a corpus mobi and read it in the reader) is still owed and
+  folds into the next books wave.
 
 - **2026-11-30 — Unit PDF-COPY: the PDF reader's Contents sheet gained a
   "Copy chapter text" row (audit A3) — DONE (Waydroid-verified

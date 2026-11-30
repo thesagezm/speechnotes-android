@@ -861,6 +861,86 @@ class BookMobiParserTest {
         assertEquals(1, doc.toc[1].depth)
     }
 
+    /** Book markup that prepare() SHRINKS — a `<head>` (its `<style>` body
+     *  rides inside it) plus two pagebreaks — so the raw text and the
+     *  prepared text are different lengths. Everything else in the
+     *  fixture family is raw == prepared, which is exactly why the
+     *  coordinate-system bug slipped through. */
+    private val shrinkingHtml: String =
+        "<html><head><style>p{margin:0}</style></head><body>" +
+            "<h1>One</h1><p>Alpha text.</p><mbp:pagebreak/>" +
+            "<h2>Two</h2><p>Beta text.</p><mbp:pagebreak/>" +
+            "<h3>Three</h3><p>Gamma text.</p></body></html>"
+
+    /** A book whose index cuts at the RAW byte offsets of [labels]'
+     *  targets — the publisher's `<a filepos=…>` coordinates, which point
+     *  into the text as stored, not at the prepared markup. */
+    private fun shrinkingTocFixture(labels: List<String>, offsets: List<Long>): ByteArray {
+        val html = shrinkingHtml
+        val cncx = makeCncx(labels)
+        // A CNCX key is the running byte length of the strings before it
+        // — one vwi length byte (these labels are all short) plus the
+        // label's own bytes.
+        val keys = ArrayList<Long>()
+        var run = 0L
+        for (label in labels) {
+            keys.add(run)
+            run += 1 + label.length
+        }
+        val entries = offsets.mapIndexed { index, at ->
+            // control 0x0D: position, CNCX label, depth.
+            makeIndexEntry("%03d".format(index), 0x0D, listOf(at, keys[index], 0))
+        }
+        val indx = makeIndxHeader(offsets.size)
+        val continuation = makeIndxContinuation(entries)
+        val hdr = Hdr().apply { ncxIndex = 2 }
+        val header = makeHeaderRecord(hdr, html.length)
+        return makePdb(listOf(header, palmdocEncode(html), indx, continuation, cncx))
+    }
+
+    @Test
+    fun tocOffsetsAreRawTextCoordinatesNotPreparedOnes() {
+        // FMT-3: the head/style block and the two pagebreaks cost the
+        // prepared text real bytes, so the SAME integer means two
+        // different places. Cutting the prepared text at a raw offset
+        // lands every cut inside the PREVIOUS chapter's body — which is
+        // what shipped: chapter one opened on chapter three's heading
+        // and chapter two's body was the contents page. The cuts belong
+        // on the raw text; each segment is then prepared on its own.
+        val html = shrinkingHtml
+        val doc = BookMobiParser.parse(
+            shrinkingTocFixture(
+                listOf("Chapter One", "Chapter Two", "Chapter Three"),
+                listOf(
+                    html.indexOf("<h1").toLong(),
+                    html.indexOf("<h2").toLong(),
+                    html.indexOf("<h3").toLong(),
+                ),
+            )
+        )
+        // The fixture really does shrink, or this test proves nothing.
+        assertTrue(
+            "the fixture's text must shrink under prepare(), or the case is not exercised",
+            html.length > 100 && html.contains("<mbp:pagebreak/>"),
+        )
+        assertEquals(3, doc.chapters.size)
+        assertEquals(listOf("Chapter One", "Chapter Two", "Chapter Three"), doc.chapters.mapNotNull { it.title })
+        // Chapter one is its own body — not the next chapter's heading.
+        assertTrue(doc.chapters[0].html.contains("Alpha text."))
+        assertTrue(!doc.chapters[0].html.contains("Beta"))
+        assertTrue(!doc.chapters[0].html.contains("Gamma"))
+        // Chapter two starts at its own heading and ends before three.
+        assertTrue(doc.chapters[1].html.contains("Beta text."))
+        assertTrue(!doc.chapters[1].html.contains("Alpha"))
+        assertTrue(!doc.chapters[1].html.contains("Gamma"))
+        // The last cut runs to the end of the text.
+        assertTrue(doc.chapters[2].html.contains("Gamma text."))
+        assertTrue(!doc.chapters[2].html.contains("Alpha"))
+        assertTrue(!doc.chapters[2].html.contains("Beta"))
+        assertEquals(listOf("Chapter One", "Chapter Two", "Chapter Three"), doc.toc.map { it.label })
+        assertEquals(listOf(0, 1, 2), doc.toc.map { it.chapterIndex })
+    }
+
     // ------------------------------------------------------------------
     // Snapping, directly
     // ------------------------------------------------------------------

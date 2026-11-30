@@ -22,30 +22,35 @@ class CalibreRealFileTest {
     @Test
     fun aRealCalibreHybridMobiParses() {
         val doc = BookMobiParser.parse(read("the-road.mobi"))
-        // VERIFIED IDENTICAL to the Rust probe on this exact file: calibre's
-        // publisher TOC (the CNCX offsets are the <a filepos=…> values) points
-        // each anchor at the chapter's BODY — one block past the styled
-        // heading paragraph — so every publisher-cut chapter carries the NEXT
-        // chapter's heading text at its end, and the styled heading of chapter
-        // one rides the title-page flow. That shape is the reference's own
-        // behavior on calibre files, not an Android defect; the pins hold it
-        // so a port drift cannot sneak in.
+        // FMT-3: the CNCX offsets are RAW-text byte coordinates (the
+        // <a filepos=…> values of the book's own contents), so the cuts
+        // must be taken on the joined text before prepare() eats the
+        // head/style bodies and the pagebreaks. Cutting the prepared text
+        // instead drifted every cut 152 bytes early: chapter one opened
+        // on chapter three's heading and chapter two's body was the
+        // contents page itself. Both pins below hold the fix.
         assertEquals(3, doc.chapters.size)
         assertEquals(listOf("Chapter One — The Gate", "Chapter Two — The River", "Chapter Three — The Letter"), doc.chapters.mapNotNull { it.title })
         assertTrue("text decoded", doc.chapters[0].html.contains("farmer watched"))
-        assertTrue("the reference's filepos shape: the next heading leaks as text", doc.chapters[0].html.contains("Chapter Two — The River"))
+        assertTrue(
+            "the next chapter's heading must not leak into this body",
+            !doc.chapters[0].html.contains("Chapter Two — The River"),
+        )
+        assertTrue(doc.chapters[1].html.contains("river ran backwards"))
         assertEquals(listOf("Chapter One — The Gate", "Chapter Two — The River", "Chapter Three — The Letter"), doc.toc.map { it.label })
     }
 
     @Test
     fun aRealCalibreAzw3Parses() {
         val doc = BookMobiParser.parse(read("the-road.azw3"))
-        // VERIFIED IDENTICAL to the Rust probe on this exact file: two
-        // publisher-cut chapters (the third entry's cut lands inside the
-        // trailing inline-TOC flow), titles from the publisher's words.
-        assertEquals(2, doc.chapters.size)
-        assertEquals(listOf("Chapter One — The Gate", "Chapter Two — The River"), doc.chapters.mapNotNull { it.title })
-        assertTrue("text decoded", doc.chapters[0].html.contains("river ran backwards"))
+        // Same raw-offset fix as the MOBI6 sibling: three publisher-cut
+        // chapters now, titles from the publisher's own words. The third
+        // chapter runs to the end of the text, so it carries the trailing
+        // contents page — the file's, not the parse's.
+        assertEquals(3, doc.chapters.size)
+        assertEquals(listOf("Chapter One — The Gate", "Chapter Two — The River", "Chapter Three — The Letter"), doc.chapters.mapNotNull { it.title })
+        assertTrue("text decoded", doc.chapters[1].html.contains("river ran backwards"))
+        assertTrue(doc.chapters[2].html.contains("Dear stranger"))
     }
 
     @Test
