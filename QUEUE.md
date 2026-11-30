@@ -81,24 +81,16 @@ Handover ("HARRY1 CLOSE-OUT").
 
 ## User Feedback Pending
 
-0. **2026-11-30 — "i need the apks" + the reader's title bar stays up
-   when the IME opens (user, jumps the queue):** (a) the delivered APKs
-   predate FMT-3 — rebuild both splits after whatever is in flight lands
-   (see the delivery note in In Flight). (b) **In the BOOKS reader, when
-   the keyboard (IME) is on screen the (bottom) chapter bar hides itself,
-   but the TITLE bar stays up — iOS hides the title bar with it.** Queue
-   as **READER-IME-1**: the reader's Scaffold must observe the IME inset
-   and hide/drop the top bar the way the bottom bar already does, so the
-   keyboard covers only the reading surface. Root cause to confirm first:
-   the reader Scaffolds zero their content insets
-   (`contentWindowInsets = WindowInsets(0, 0, 0, 0)`) and handle the
-   status/navigation bars themselves, so nothing in them consumes the IME
-   — the chapter bar hides on its own scroll/tap-zone behaviour while the
-   title bar never does. Also worth checking in the same unit: where the
-   keyboard even comes up in the reader (the EPUB/DOC reader's search /
-   the PDF jump field — find the actual trigger before implementing), and
-   that the app-level `imePadding()` in `SpeechnotesApp.kt` is not double
-   -padding the route.
+0. **2026-11-30 — "i need the apks" + the books title bar under the IME
+   (user, jumps the queue): BOTH CLOSED (2026-11-30).** (a) the delivered
+   APKs now carry FMT-3 + READER-IME-1 — rebuilt as both splits in this
+   unit (see In Flight). (b) **READER-IME-1: in books, when the keyboard
+   is on screen, the title bar stayed up while the keyboard covered the
+   bottom of the shelf.** iOS's shelf drops the nav-bar title for the
+   search drawer while the keyboard is up; Android now does the same (see
+   Completed Units) — the reader itself was already right and was
+   re-verified this session (tap-to-chrome hides the title bar, the
+   chapter bar and the bottom bar together).
 
 0. **2026-11-20 → 27 — HANDOVER WAVE (user, three new asks, jumps the
    queue):** (1) **"add in BOTH notes and books, among the long-press/left-
@@ -498,11 +490,12 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   NOT a regression; queued as **FMT-4** below). Device spot-check still
   owed: re-import one corpus mobi on Waydroid and confirm the reader's
   chapter list and bodies — the parse layer is proven, the device path is
-  not (fold into the next books wave). **NEXT UNIT: READER-IME-1** (the
-  user's live request, 2026-11-30 — in the BOOKS reader the IME hides the
-  bottom chapter bar but NOT the title bar, which iOS hides; see User
-  Feedback Pending item 0), then SELECTION-READFROM, then FILE-PICKER-1
-  (watch), then FMT-4 / FMT-3-RUST-1 as their own units.
+  not (fold into the next books wave). **READER-IME-1 is DONE (2026-11-30
+  — the Books shelf drops its title bar when the keyboard is up, see
+  Completed Units); NEXT UNIT: SELECTION-READFROM** (the EPUB/DOC
+  WebView's "Read from here"), then FILE-PICKER-1 (watch), then FMT-4 /
+  FMT-3-RUST-1 as their own units, and FMT-3's device spot-check folds
+  into the next books wave.
 
 - **QUEUED: FMT-3-RUST-1 — the Rust sibling cuts the TOC at PREPARED
   coordinates too.** `~/code/speechnotes-linux-rust/crates/sn-doc/src/
@@ -1643,19 +1636,25 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
-- **2026-11-30 HANDOVER #6 (Unit FMT-3 — code + JVM verification + commit
-  DONE; LIVE user ask: the reader's title bar under the IME).** Next
-  unit: **READER-IME-1** — the user reported that in the BOOKS reader, when
-  the keyboard is up the chapter bar hides but the TITLE bar stays up
-  ("i want the title bar to also hide the way it do on ios when ita the
-  screen in books"). Implement + device-verify, then SELECTION-READFROM,
-  then FILE-PICKER-1 (watch), then FMT-4 / FMT-3-RUST-1. FMT-3 landed as a
-  raw-cut/per-segment-prepare rewrite of `tocChapters` (see Completed
-  Units); the parse layer is JVM-proven but NOT yet device-checked — fold
-  the spot-check (re-import a corpus mobi and read it) into the next books
-  wave. 448/448 green. **APKs still owed to the user** — the delivered pair
-  (speechnotes-0.1.5-*-debug.apk) predates FMT-3; rebuild both splits right
-  after READER-IME-1 (the user asked for the apks in the same message).
+- **2026-11-30 HANDOVER #6b (Unit READER-IME-1 — code + device
+  verification + commit DONE; FMT-3 committed as 9d5127c).** The user's
+  two asks from this session are both closed: **FMT-3** (mobi TOC
+  mis-anchoring, 448/448) and **READER-IME-1** (the Books shelf's title
+  bar now drops with the keyboard, device-verified — the reader's own
+  chrome was already correct and was re-checked on device). **APKs
+  DELIVERED again from this commit** (see In Flight) — the pair now
+  carries both units. Next unit: **SELECTION-READFROM** (the EPUB/DOC
+  WebView's "Read from here" — its device check needs the manual pass
+  described in HANDOVER #5b, because this image's touch injection cannot
+  raise a selection action mode), then FILE-PICKER-1 (watch), then
+  FMT-4 / FMT-3-RUST-1, and FMT-3's device spot-check (re-import a corpus
+  mobi, read it, confirm the three chapters) folds into the next books
+  wave. Reading note for the next session: the user's wording ("the
+  chapter bar on[ the] top") pointed at the reader, but the reader
+  already hides its title + chapter bars together (CHROME-1, re-verified
+  today) — the actual deficit was the SHELF, which had no IME handling at
+  all; the device baseline for both is recorded in READER-IME-1's
+  Completed Units entry.
 
 - **2026-11-30 HANDOVER #5b (EPUB-VERIFY ATTEMPTED — inconclusive; no code,
   no commit).** Next unit: **FMT-3** (mobi TOC-anchor mis-chapterization —
@@ -2010,6 +2009,53 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-11-30 — Unit READER-IME-1: the Books shelf drops its title bar
+  when the keyboard is up (live user report) — DONE (Waydroid-verified
+  end-to-end; 448/448 green, both split APKs rebuilt + installed).** The
+  user reported: "there is an issue whereby on the chapter bar on[ the]
+  top is being hidden when [keyboard] on screen in books… I want the title
+  bar to also hide the way it do on ios when [keyboard] on the screen in
+  books". Reproduced on device: the app's only keyboard-raising surface in
+  Books is the shelf's "Title or author" search field (BooksScreen.kt),
+  and with the IME up NOTHING moved — the app zeroes the window insets at
+  every level (`SpeechnotesApp`'s Scaffold sets
+  `contentWindowInsets = WindowInsets(0, 0, 0, 0)` and the window itself
+  keeps `mGivenContentInsets=[0,0][0,0]`), so the keyboard simply covered
+  the grid's bottom rows AND the tab bar (~461 px of it), while the
+  "Books" title row stayed up wasting its ~100 px on chrome. iOS's shelf
+  (BooksView.swift:99-103) puts its search in the NAVIGATION BAR drawer
+  and drops the nav-bar title while the search has focus. Fix:
+  `BooksScreen` reads `WindowInsets.ime` (foundation-layout's IME inset —
+  note it needs BOTH `import androidx.compose.foundation.layout.ime` and
+  `@OptIn(ExperimentalLayoutApi::class)`; importing only the class, the
+  way the editor file imports `statusBars`, leaves the property
+  unresolved — the first build failed exactly there), and the TopAppBar
+  rides inside an `AnimatedVisibility(visible = !imeVisible,
+  enter/exit = expand/shrinkVertically())` — the same chrome animation
+  the reader's CHROME-1 used — so the title row leaves with the keyboard
+  and the search field takes its place. The shelf's content column also
+  gained `.imePadding()`, so the filtered grid ends ABOVE the keyboard
+  instead of under it. NOT touched: the reader's own chrome, which was
+  re-verified on device in the same pass — a tap on the reader surface
+  hides the title bar, the top chapter bar (`EpubChapterBar`,
+  "Chapter One — The Gate · 1/2") and the bottom bar together, which is
+  already iOS parity (BookReaderView.swift's
+  `.toolbar(immersiveBarsHidden ? .hidden : .visible, for: .navigationBar)`
+  + `.immersiveTabBar`). Device evidence: before the fix,
+  title at cy=68, search at cy=140, cards at cy=390 with the keyboard
+  covering y≈587..1048; after, "Books" is GONE, the search field has
+  moved up to cy=68 and the cards to cy=318 — and BACK restores the title
+  row and the old offsets with the filter intact ("winding" still
+  filtered the shelf to the AZW3 + MOBI cards). APKs: both splits
+  rebuilt from this commit, x86_64 installed and exercised on Waydroid.
+  Note for the next pass: this unit found no reader-side deficit, so the
+  READER-IME-1 queue entry in HANDOVER #6's phrasing ("the reader's title
+  bar") is closed out as the SHELF item it turned out to be; if the user
+  meant a different bar, the device evidence here is the baseline to
+  compare against.
+
+- **2026-11-30 — Unit FMT-3: mobi/azw3 TOC-cut chapters drifted into the
 
 - **2026-11-30 — Unit FMT-3: mobi/azw3 TOC-cut chapters drifted into the
   wrong bodies — DONE (JVM-verified; 448/448 green, was 447/447).** The

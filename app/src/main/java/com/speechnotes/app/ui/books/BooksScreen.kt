@@ -2,20 +2,27 @@ package com.speechnotes.app.ui.books
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -64,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +86,7 @@ import com.speechnotes.app.model.Book
  * Books tab — import library with a cover grid, reader navigation and a
  * chapter browser. Mirrors BooksView.swift (speechnotes-ios).
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BooksScreen(
     vm: SpeechnotesViewModel,
@@ -110,27 +118,43 @@ fun BooksScreen(
 
     val visible = remember(books, query, coverRevision) { vm.books.visibleBooks(query) }
 
+    // READER-IME-1 (user, 2026-11-30): iOS's shelf keeps its NAVIGATION
+    // BAR search drawer in the bar and drops the title while the search
+    // field has the keyboard — the title row is chrome the keyboard
+    // cannot usefully sit under. Android used to keep it, so the keyboard
+    // covered the grid's bottom rows for no gain. The title row now
+    // leaves with the keyboard, and the shelf's own content sits above it.
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Books") },
-                actions = {
-                    if (isImporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .padding(4.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.size(12.dp))
-                    }
-                    if (deletedBooks.isNotEmpty()) {
-                        IconButton(onClick = onOpenRecycleBin) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Recently deleted books")
+            // The title row, not the search field below it — the field is
+            // what raised the keyboard, so it stays put.
+            AnimatedVisibility(
+                visible = !imeVisible,
+                enter = expandVertically(),
+                exit = shrinkVertically(),
+            ) {
+                TopAppBar(
+                    title = { Text("Books") },
+                    actions = {
+                        if (isImporting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .padding(4.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.size(12.dp))
                         }
-                    }
-                },
-            )
+                        if (deletedBooks.isNotEmpty()) {
+                            IconButton(onClick = onOpenRecycleBin) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Recently deleted books")
+                            }
+                        }
+                    },
+                )
+            }
         },
         floatingActionButton = {
             FloatingActionButton(onClick = {
@@ -164,7 +188,10 @@ fun BooksScreen(
             }
         },
     ) { padding ->
-        Column(Modifier.padding(padding)) {
+        // The search field keeps working while the grid sits ABOVE the
+        // keyboard instead of under it — an iOS-shelf detail: the filtered
+        // results stay scrollable to the very last row.
+        Column(Modifier.padding(padding).imePadding()) {
             if (books.isNotEmpty()) {
                 OutlinedTextField(
                     value = query,
