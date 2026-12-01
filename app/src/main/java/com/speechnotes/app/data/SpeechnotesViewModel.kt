@@ -497,6 +497,56 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         startChapterChain(book, chapterIndex, fraction, page)
     }
 
+    /**
+     * SELECTION-READFROM: the reader picked "Read from here" on a selection
+     * in the web surface (iOS BookReaderView's `readFromHere`).
+     *
+     * The page and the engine do not read the same bytes — the page shows
+     * the rendered book, the engine reads the chapter's extracted (and
+     * sanitised) text — so the selection's position inside its block is
+     * mapped onto that text by [SelectionOffsetMapper]. The selected
+     * passage alone is the fallback when the block cannot be located.
+     *
+     * The chapter chain stays armed, so the book still auto-advances when
+     * this chapter ends.
+     */
+    fun narrateFromSelection(
+        book: Book,
+        chapterIndex: Int,
+        selectedText: String,
+        blockText: String,
+        blockOffset: Int,
+    ) {
+        narratingBook = book
+        appScope.launch {
+            val text = chapterText(book, chapterIndex)
+            if (text.isNullOrBlank()) {
+                LogStore.warn("BookPlayback: read-from-here — no speech text for chapter $chapterIndex")
+                showToast("No text found in this chapter.")
+                return@launch
+            }
+            val offset = com.speechnotes.app.logic.SelectionOffsetMapper
+                .speechOffset(blockText, blockOffset, text)
+                ?: com.speechnotes.app.logic.SelectionOffsetMapper
+                    .speechOffset(selectedText, text)
+            if (offset == null) {
+                LogStore.warn("BookPlayback: read-from-here — the selection could not be located in the chapter text")
+                showToast("That passage could not be located in the chapter text.")
+                return@launch
+            }
+            _narratingChapter.value = chapterIndex
+            player.playFrom(
+                text = text,
+                offset = offset,
+                book = SpeechPlayer.BookRef(
+                    book.id,
+                    chapterIndex,
+                    book.chapters.getOrNull(chapterIndex)?.label ?: book.title,
+                ),
+            )
+        }
+    }
+
     private fun startChapterChain(book: Book, chapterIndex: Int, fraction: Double = 0.0, page: Int = -1) {
         narratingBook = book
         appScope.launch {

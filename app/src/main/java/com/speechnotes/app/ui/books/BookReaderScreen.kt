@@ -299,6 +299,10 @@ private fun EpubReader(
     // tapping. A Channel delivers every message (Unit CHROME-1 device round).
     val messageFlow = remember { kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+    // SELECTION-READFROM: the passage the reader selected in the page (the
+    // JS probe reports it over the bridge). The action bar offers "Read
+    // from here" while a selection is live.
+    var readerSelection by remember { mutableStateOf<ReaderSelection?>(null) }
     LaunchedEffect(Unit) {
         // Reader.js messages are handled on a JS thread; hop through the channel.
         for (json in messageFlow) {
@@ -309,6 +313,8 @@ private fun EpubReader(
                     val fraction = obj.optDouble("fraction", 0.0)
                     val cfi: String? = obj.optString("cfi").takeIf { it != "null" && it.isNotBlank() }
                     val total = obj.optInt("total", 0)
+                    // A selection belongs to the chapter it was made in.
+                    if (index != currentChapter) readerSelection = null
                     currentChapter = index
                     if (total > 0) spineCount = total
                     // One relocation fresher than the manifest value — exactly
@@ -340,6 +346,22 @@ private fun EpubReader(
                     val message = obj.optString("message")
                     LogStore.error("EpubReader: ${message}")
                     vm.showToast("EPUB reader error — see Logs")
+                }
+                // SELECTION-READFROM: the reader selected a passage in the
+                // page (the JS probe reports the passage, its block and the
+                // passage's offset inside that block).
+                "selection" -> {
+                    val data = obj.optJSONObject("data") ?: continue
+                    val selected = data.optString("selectedText")
+                    if (selected.isBlank()) continue
+                    readerSelection = ReaderSelection(
+                        selectedText = selected,
+                        blockText = data.optString("blockText"),
+                        blockOffset = data.optInt("blockOffset"),
+                    )
+                }
+                "selectionEnd" -> {
+                    readerSelection = null
                 }
             }
         }
@@ -387,11 +409,40 @@ private fun EpubReader(
             }
         },
         bottomBar = {
-            AnimatedVisibility(
-                visible = !chromeHidden.value,
-                enter = expandVertically(),
-                exit = shrinkVertically(),
-            ) {
+            Column {
+                // SELECTION-READFROM: the app's own selection action bar.
+                // Android cannot extend the WebView's own selection menu
+                // (the hook is a hidden platform API), so the action rides
+                // the reader's bottom chrome instead.
+                AnimatedVisibility(
+                    visible = readerSelection != null,
+                    enter = expandVertically(),
+                    exit = shrinkVertically(),
+                ) {
+                    val selection = readerSelection
+                    if (selection != null) {
+                        ReaderSelectionBar(
+                            selection = selection,
+                            onReadFromHere = {
+                                readerSelection = null
+                                Haptics.tap(context)
+                                vm.narrateFromSelection(
+                                    book = book,
+                                    chapterIndex = currentChapter,
+                                    selectedText = selection.selectedText,
+                                    blockText = selection.blockText,
+                                    blockOffset = selection.blockOffset,
+                                )
+                            },
+                            onCopy = { copySelectionToClipboard(context, selection.selectedText) },
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !chromeHidden.value,
+                    enter = expandVertically(),
+                    exit = shrinkVertically(),
+                ) {
                 if (barMinimized.value) {
                     // The collapsed transport (iOS MinimizedBookTransport):
                     // play, the chapter steppers the hidden chapter bar
@@ -423,6 +474,7 @@ private fun EpubReader(
                         onFontDown = { vm.setReaderFontSize((appearance.fontSize - 10).coerceAtLeast(70)) },
                         onFontUp = { vm.setReaderFontSize((appearance.fontSize + 10).coerceAtMost(200)) },
                     )
+                }
                 }
             }
         },

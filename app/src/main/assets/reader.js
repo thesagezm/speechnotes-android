@@ -226,6 +226,10 @@
       rendition.on("rendered", function (section, view) {
         attachGestures(view);
         injectTablePanning(view);
+        // The selection probe watches every rendered section: the book
+        // lives INSIDE these frames, so a selection never reaches the
+        // shell's own document.
+        if (window.SnSelection) window.SnSelection.watch(view.document);
       });
 
       rendition.on("relocated", function (location) {

@@ -146,7 +146,11 @@ Handover ("HARRY1 CLOSE-OUT").
 Units), ~~A5 book long-press + Add-a-goal~~ SHIPPED (BOOK-1,
    2026-11-29 — see Completed Units), ~~A3 PDF copy chapter text~~
    SHIPPED (PDF-COPY, 2026-11-30 — see Completed Units), A6
-   EPUB long-press-copy device verify — ATTEMPTED 2026-11-30, still OPEN.
+   EPUB long-press-copy device verify — ATTEMPTED 2026-11-30, still OPEN
+   (2026-12-01 update: SELECTION-READFROM's device pass drove selections
+   over the Chrome DevTools Protocol instead, which proved the SYSTEM
+   ACTION MODE itself appears and Copy is in it on the reader's
+   selections; the remaining gap is only the TOUCH GESTURE, unchanged).
    The pass is inconclusive, not failed: the image's touch injection
    cannot trigger a text-selection gesture on ANY surface (control-verified
    on a stock system EditText and a Compose TextField — both negative —
@@ -416,10 +420,9 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   DONE (2026-11-30 — see Completed Units); EPUB-VERIFY ATTEMPTED and
   INCONCLUSIVE (see the A6 entry in User Feedback Pending — it needs one
   MANUAL device check); **FMT-3 is DONE (2026-11-30, 448/448 — see
-  Completed Units)** — the next unit is READER-IME-1 (the user's live
-  request: hide the reader's title bar with the chapter bar when the IME
-  is up), then SELECTION-READFROM, then FILE-PICKER-1 (watch), then
-  FMT-4.
+  Completed Units)** — READER-IME-1 is DONE (2026-11-30) and
+  **SELECTION-READFROM is DONE (2026-12-01 — see Completed Units)**;
+  the next unit is FILE-PICKER-1 (watch), then FMT-4.
   (READFROM-1, CARET-1, FMT-1, FMT-2, MENU-1, BOOK-1 and PDF-COPY are
   DONE — see Completed Units.)
 
@@ -491,11 +494,15 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   owed: re-import one corpus mobi on Waydroid and confirm the reader's
   chapter list and bodies — the parse layer is proven, the device path is
   not (fold into the next books wave). **READER-IME-1 is DONE (2026-11-30
-  — the Books shelf drops its title bar when the keyboard is up, see
-  Completed Units); NEXT UNIT: SELECTION-READFROM** (the EPUB/DOC
-  WebView's "Read from here"), then FILE-PICKER-1 (watch), then FMT-4 /
-  FMT-3-RUST-1 as their own units, and FMT-3's device spot-check folds
-  into the next books wave.
+  — the Books shelf drops its title bar when the keyboard is up) and
+  SELECTION-READFROM is DONE (2026-12-01 — the EPUB/DOC WebView's
+  "Read from here"; see Completed Units), both in the Completed Units
+  records. NEXT UNIT: FILE-PICKER-1 (watch — no code unless the NPE
+  recurs), then FMT-4 / FMT-3-RUST-1 as their own units, and FMT-3's
+  device spot-check folds into the next books wave** (SELECTION-READFROM's
+  device pass already re-confirmed the mobi chapter-1 body speaks, so the
+  spot-check that remains is the reader's chapter LIST + bodies, not the
+  speech text).
 
 - **QUEUED: FMT-3-RUST-1 — the Rust sibling cuts the TOC at PREPARED
   coordinates too.** `~/code/speechnotes-linux-rust/crates/sn-doc/src/
@@ -519,14 +526,17 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   paragraph. Do NOT fold into FMT-3 (already landed) — the speech path
   says a handful of extra words out loud, which is cosmetic.
 
-- **QUEUED (from the READFROM-1 session): SELECTION-READFROM — the
-  EPUB/DOC WebView selection menu has no "Read from here".** Android's
-  system action mode over the reader's text selection only offers
-  Copy/Share; adding a "Read from here" item needs a custom action mode +
-  a reader.js bridge handler (pass the selection's start offset through
-  AndroidReaderBridge → narrateFromSpot). It is the one iOS selection
-  surface Android still lacks (iOS BookWebView.swift:655 has the item).
-  Own small unit after the audit queue's device items.
+- ~~**QUEUED (from the READFROM-1 session): SELECTION-READFROM — the
+  EPUB/DOC WebView selection menu has no "Read from here".**~~ **DONE
+  (2026-12-01 — see Completed Units).** It shipped NOT as a custom action
+  mode (that is impossible — see the recorded divergence: the WebView's
+  selection action mode cannot be extended from the public SDK) but as
+  the app's OWN selection bar in the reader's bottom chrome, fed by a
+  shared selection.js probe through the existing bridge. The unit also
+  found and fixed a REAL pre-existing defect: the doc speech cache was
+  stale after FMT-3 (`doc-v2-*` held the PRE-FMT-3 bodies), so
+  read-from-here mapped selections onto the wrong chapter text — now
+  versioned `doc-v3-*`.
 
 - **RECORDED DIVERGENCES (FMT-VERIFY-1, iOS as reference — fix or accept
   as a later unit, user's call):** (1) shelf labels: Android shows the
@@ -1636,6 +1646,34 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-12-01 HANDOVER #7 (Unit SELECTION-READFROM — code + device
+  verification + commit DONE; APKs delivered).** The queued
+  SELECTION-READFROM unit shipped (see Completed Units for the full
+  record): a "Read from here" action on a text selection in the EPUB and
+  DOC WebViews, as the app's OWN selection bar in the reader's bottom
+  chrome — the platform's WebView selection action mode is NOT extensible
+  from the public SDK (`setCustomSelectionActionModeCallback` is
+  `@hide`; verified with javap against android-36; do not re-attempt).
+  Device-verified on BOTH readers over the Chrome DevTools Protocol
+  (`adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` +
+  Runtime.evaluate in the book frame's own `about:srcdoc` execution
+  context — the tooling lives at /tmp/sn_devtools.js, regenerate if /tmp
+  wiped): DOC `playFrom char 73/228 (requested 118)` → nano-edge
+  GENERATING → SPEAKING; EPUB `playFrom char 141/31200 (requested 149)`
+  → SPEAKING, 258 chunks; clearing the selection hides the bar.
+  **Tooling note (durable): the CDP route BOTH creates a real selection
+  in the page AND lets you read what the page's own probe reported — it
+  is the workaround for the touch-injection limitation in #5b, and it is
+  reusable for any future WebView selection/render check.** The unit also
+  fixed a real pre-existing defect the device pass exposed: the doc
+  speech cache was stale after FMT-3 (`doc-v2-*` held pre-FMT-3 bodies),
+  now `doc-v3-*` — which also closed FMT-3's speech-path device
+  spot-check for the doc formats (mobi chapter 1 speaks "farmer
+  watched…"). Next unit: **FILE-PICKER-1** (watch — fix only if the NPE
+  recurs; the 12-line stack in the copy-failure log self-classifies it),
+  then FMT-4 / FMT-3-RUST-1, and A6's manual long-press-copy check
+  whenever the device is in human hands.
+
 - **2026-11-30 HANDOVER #6b (Unit READER-IME-1 — code + device
   verification + commit DONE; FMT-3 committed as 9d5127c).** The user's
   two asks from this session are both closed: **FMT-3** (mobi TOC
@@ -2010,6 +2048,114 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Completed Units
 
+- **2026-12-01 — Unit SELECTION-READFROM: the EPUB/DOC WebView selection
+  carries a "Read from here" action — DONE (Waydroid-verified end-to-end
+  on BOTH readers; 463/463 green, both split APKs rebuilt, x86_64
+  installed + exercised).** The last iOS selection surface Android lacked:
+  iOS puts "Read from here" (plus Copy) in the WebView's edit menu
+  (BookWebView.swift's UIEditMenuInteraction) and maps the selection onto
+  the speech text via SelectionOffsetMapper.
+
+  **RECORDED DIVERGENCE — why an action bar and not the platform menu:**
+  Android's WebView selection action mode CANNOT be extended from the
+  public SDK. `WebView.setCustomSelectionActionModeCallback` /
+  `setCustomSelectionActionModeCallback(int, ActionMode.Callback)` is a
+  HIDDEN (`@hide`) platform API — verified absent from the public
+  SDK with javap against android-36/android.jar, and the first
+  implementation of this unit failed to compile against it. Android 9+
+  blocks non-SDK reflection, so there is no supported path to add an item
+  to the platform's Copy/Share menu. Instead the app raises **its own
+  selection action bar** (`ReaderSelectionBar`) in the reader's bottom
+  chrome while a selection is live: passage preview + "Read from here"
+  + Copy. The platform's own toolbar is untouched. DO NOT re-attempt the
+  hidden API.
+
+  **Code (4 new files, 6 modified):**
+  - NEW `logic/SelectionOffsetMapper.kt` — pure-Kotlin, Android-free port
+    of iOS `Packages/SpeechLogic/SelectionOffsetMapper.swift`. It maps a
+    rendered-surface selection onto the speech text by whitespace-
+    normalising BOTH sides (runs → one space anchored at the run's first
+    char, leading/trailing whitespace dropped, each normalised char
+    recording its original UTF-16 offset), block lookup first, selected-
+    text lookup as fallback. This is the module's whole job: the surface
+    and the engine never read the same bytes (the page's DOM block vs the
+    chapter's EXTRACTED, collapsed, paragraph-joined text).
+  - NEW `SelectionOffsetMapperTest.kt` — 15 pins: the 14 iOS
+    SelectionOffsetMapperTests ported verbatim (exact block, intra-block
+    offset, offset-at-end, newlines, collapsed run, leading/trailing
+    whitespace, NBSP, unknown block, out-of-range/negative offset, empty
+    inputs, selected-text fallback ×3) + one real-pipeline pin that runs
+    `XhtmlText.plainText` on an XHTML and asserts a multi-line DOM block
+    maps onto the extracted paragraph (the surfaces' actual relationship).
+  - NEW `assets/selection.js` — the shared probe both readers load
+    (`index-android.html`, `index-doc-android.html`). On every selection
+    change it reports THREE facts through the existing bridge
+    (AndroidReaderBridge → the readers' Channel): the selected passage,
+    the text of its containing block, and the passage's start offset
+    inside that block. The block text is built by ONE walk that inserts
+    `\n` separators around block-level children so it matches the speech
+    extraction's paragraph joining (a raw `textContent` runs two
+    paragraphs together and never matches). Frames relay through the
+    shell's window (epub.js renders inside an iframe); every watched
+    document is scanned on every event so a frame without a selection
+    cannot hide one that lives in another frame.
+  - NEW `ui/books/ReaderSelection.kt` — the `ReaderSelection` payload,
+    the `ReaderSelectionBar` composable (passage preview, "Read from
+    here", Copy) and `copySelectionToClipboard`. The divergence note
+    lives in its doc comment.
+  - `BookReaderScreen.kt` + `DocReaderScreen.kt` — handle the bridge's
+    `selection` / `selectionEnd` messages, show the bar above the
+    transport in the bottom chrome, and clear it on chapter relocation.
+    The bar's tap calls `Haptics.tap` then the VM; nothing heavy rides
+    the tap path.
+  - `SpeechnotesViewModel.kt` — new
+    `narrateFromSelection(book, chapterIndex, selectedText, blockText,
+    blockOffset)`: maps the selection onto the chapter speech text
+    (block first, selected-text fallback), and on success calls
+    `player.playFrom(text, offset, book = SpeechPlayer.BookRef(...))` —
+    the existing superseding play-from-spot, which snaps to a sentence
+    boundary and keeps the book auto-advance chain armed. Failures surface
+    as a toast, never silently.
+  - `reader.js` / `docreader.js` — watch every rendered epub.js section
+    frame (`view.document` on the `rendered` event) / the shell document.
+
+  **A REAL PRE-EXISTING DEFECT, found by the device pass and fixed in
+  this unit — the doc speech cache was stale after FMT-3.** The first
+  on-device mapping attempt failed ("the selection could not be located
+  in the chapter text"); an offline JVM probe proved the mapper and the
+  rendered HTML were both correct, which narrowed it to the TEXT. Root
+  cause: FMT-3 changed the mobi/azw3 chapter split, but existing installs
+  still carried `doc-v2-%04d.txt` caches holding the PRE-FMT-3 bodies —
+  the app was narrating the WRONG chapter text, and any selection mapped
+  against it failed (or would have landed mid-wrong-paragraph).
+  `AppFiles.bookDocSpeechTextFile` is now versioned `doc-v3-%04d.txt`
+  (the contract comment records v3 = FMT-3's publisher-TOC split, v2 =
+  XhtmlText fragment wrapping; PDF OCR caches deliberately unversioned).
+  After the rebuild the mapping succeeded. Side effect: this also closed
+  FMT-3's device spot-check for the SPEECH path of the doc formats —
+  chapter 1 now renders AND speaks the FMT-3 body ("farmer watched…").
+
+  **Device evidence (Waydroid, x86_64 split, nano-edge):** the
+  container's touch injection cannot raise a text-selection gesture
+  (control-verified on a stock EditText and a Compose TextField — see the
+  A6 note in User Feedback Pending), so selections were created
+  PROGRAMMATICALLY over the Chrome DevTools Protocol
+  (`adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`,
+  Runtime.evaluate in the book frame's own execution context — the
+  epub.js section frame is an `about:srcdoc` document, so it needs its own
+  contextId):
+  - **DOC reader** (the-road.mobi, chapter 1, 228 chars): selection over
+    "the farmer watched the river ran"→ the action bar with the passage
+    preview → tap → `SpeechPlayer: playFrom char 73/228 (requested 118)`
+    (block-mapped, then sentence-snapped) → nano-edge `GENERATING →
+    SPEAKING`, the chapter's tail as 2 chunks.
+  - **EPUB reader** ("Think Faster", chapter 8, 31200 chars): selection
+    inside the epub.js iframe → same bar → `playFrom char 141/31200
+    (requested 149)` → SPEAKING, 258 chunks.
+  - **Clearing the selection** (collapsed `selectionEnd`) hides the bar.
+  APKs: both splits rebuilt from this commit, x86_64 installed and
+  exercised on Waydroid (see In Flight for the copy locations).
+
 - **2026-11-30 — Unit READER-IME-1: the Books shelf drops its title bar
   when the keyboard is up (live user report) — DONE (Waydroid-verified
   end-to-end; 448/448 green, both split APKs rebuilt + installed).** The
@@ -2357,7 +2503,10 @@ commit, `git push` after verify, and NO machine identifiers in any file.
     from the app pid in the whole buffer.
   - Follow-up QUEUED (see In Flight): SELECTION-READFROM — the EPUB/DOC
     WebView's system selection action mode has no "Read from here" (needs a
-    custom action mode + reader.js bridge handler).
+    custom action mode + reader.js bridge handler). **DONE 2026-12-01 —
+    see Completed Units; it shipped as the app's OWN selection bar, because
+    a custom action mode is impossible on the public SDK (the recorded
+    divergence).**
 
 - **2026-11-28 — Unit SEL-2: read-along passages are selectable — Copy out
   of the read-along — DONE (code built+verified 2026-11-20 at 440/440 green

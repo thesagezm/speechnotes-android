@@ -77,13 +77,16 @@ object AppFiles {
 
     /**
      * The headless-doc (DocFamily) chapter speech cache, contract-versioned:
-     * v2 = XhtmlText wraps multi-root fragments before the SAX parse
-     * (FMT-VERIFY-1 — v1 caches hold first-paragraph truncations and must
-     * stop matching; PDF OCR caches, which cost minutes to rebuild, are
-     * deliberately NOT versioned and stay where they are).
+     * v3 = the publisher-TOC chapter split (FMT-3 — the CNCX offsets are
+     * RAW-text coordinates, so a mobi/azw3 is now cut at the publisher's own
+     * chapter boundaries; the v2 caches hold the PRE-FMT-3 bodies — the
+     * wrong paragraphs — and must stop matching); v2 = XhtmlText wraps
+     * multi-root fragments before the SAX parse (FMT-VERIFY-1 — v1 caches
+     * hold first-paragraph truncations); PDF OCR caches, which cost minutes
+     * to rebuild, are deliberately NOT versioned and stay where they are.
      */
     fun bookDocSpeechTextFile(id: String, chapterIndex: Int): File =
-        File(File(bookDirectory(id), "text"), "doc-v2-%04d.txt".format(chapterIndex))
+        File(File(bookDirectory(id), "text"), "doc-v3-%04d.txt".format(chapterIndex))
     fun bookSpeechOffsetsFile(id: String, chapterIndex: Int): File =
         File(File(bookDirectory(id), "text"), "%04d.pages.json".format(chapterIndex))
 

@@ -291,5 +291,8 @@
 
   // --- boot ----------------------------------------------------------------
   installBase();
+  // The selection probe watches THIS document: the doc reader mounts its
+  // chapter into #content, so every selection lives here (no iframe).
+  if (window.SnSelection) window.SnSelection.watch(document);
   loadChapter(startChapter);
 })();

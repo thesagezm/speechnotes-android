@@ -135,6 +135,10 @@ internal fun DocReader(
     // second chromeTap never restored the chrome.
     val messageFlow = remember { kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED) }
     val webViewRef = remember { mutableStateOf<WebView?>(null) }
+    // SELECTION-READFROM: the passage the reader selected in the page (the
+    // JS probe reports it over the bridge). The action bar offers "Read
+    // from here" while a selection is live.
+    var readerSelection by remember { mutableStateOf<ReaderSelection?>(null) }
     LaunchedEffect(Unit) {
         for (json in messageFlow) {
             val obj = runCatching { org.json.JSONObject(json) }.getOrNull() ?: continue
@@ -142,6 +146,8 @@ internal fun DocReader(
                 "relocated" -> {
                     val index = obj.optInt("index", 0)
                     val fraction = obj.optDouble("fraction", 0.0)
+                    // A selection belongs to the chapter it was made in.
+                    if (index != currentChapter) readerSelection = null
                     currentChapter = index
                     vm.saveBookPosition(book.id, index + 1, fraction, null)
                 }
@@ -153,6 +159,22 @@ internal fun DocReader(
                 "error" -> {
                     LogStore.error("DocReader: ${obj.optString("message")}")
                     vm.showToast("Document reader error — see Logs")
+                }
+                // SELECTION-READFROM: the reader selected a passage in the
+                // page (the JS probe reports the passage, its block and the
+                // passage's offset inside that block).
+                "selection" -> {
+                    val data = obj.optJSONObject("data") ?: continue
+                    val selected = data.optString("selectedText")
+                    if (selected.isBlank()) continue
+                    readerSelection = ReaderSelection(
+                        selectedText = selected,
+                        blockText = data.optString("blockText"),
+                        blockOffset = data.optInt("blockOffset"),
+                    )
+                }
+                "selectionEnd" -> {
+                    readerSelection = null
                 }
             }
         }
@@ -193,11 +215,40 @@ internal fun DocReader(
             }
         },
         bottomBar = {
-            AnimatedVisibility(
-                visible = !chromeHidden.value,
-                enter = expandVertically(),
-                exit = shrinkVertically(),
-            ) {
+            Column {
+                // SELECTION-READFROM: the app's own selection action bar.
+                // Android cannot extend the WebView's own selection menu
+                // (the hook is a hidden platform API), so the action rides
+                // the reader's bottom chrome instead.
+                AnimatedVisibility(
+                    visible = readerSelection != null,
+                    enter = expandVertically(),
+                    exit = shrinkVertically(),
+                ) {
+                    val selection = readerSelection
+                    if (selection != null) {
+                        ReaderSelectionBar(
+                            selection = selection,
+                            onReadFromHere = {
+                                readerSelection = null
+                                com.speechnotes.app.ui.theme.Haptics.tap(context)
+                                vm.narrateFromSelection(
+                                    book = book,
+                                    chapterIndex = currentChapter,
+                                    selectedText = selection.selectedText,
+                                    blockText = selection.blockText,
+                                    blockOffset = selection.blockOffset,
+                                )
+                            },
+                            onCopy = { copySelectionToClipboard(context, selection.selectedText) },
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !chromeHidden.value,
+                    enter = expandVertically(),
+                    exit = shrinkVertically(),
+                ) {
                 if (barMinimized.value) {
                     com.speechnotes.app.ui.playback.MinimizedPlaybackPill(
                         isPlaying = narratingThis && playState == SpeechState.SPEAKING,
@@ -229,6 +280,7 @@ internal fun DocReader(
                         onFontDown = { vm.setReaderFontSize((appearance.fontSize - 10).coerceAtLeast(70)) },
                         onFontUp = { vm.setReaderFontSize((appearance.fontSize + 10).coerceAtMost(200)) },
                     )
+                }
                 }
             }
         },
