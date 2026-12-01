@@ -222,7 +222,7 @@ fun BookReaderScreen(vm: SpeechnotesViewModel, bookId: String, onBack: () -> Uni
                     com.speechnotes.app.ui.playback.KeepScreenOnSurface(
                         com.speechnotes.app.logic.ScreenAwakeSurface.AUDIOBOOK_READER,
                     )
-                    AudioReader(vm, book)
+                    AudioReader(vm, book, chromeHidden)
                 }
             }
         }
@@ -1826,7 +1826,21 @@ private fun PdfReader(
  * persistence/auto-advance run app-wide.
  */
 @Composable
-private fun AudioReader(vm: SpeechnotesViewModel, book: Book) {
+private fun AudioReader(
+    vm: SpeechnotesViewModel,
+    book: Book,
+    // Unit CHROME-2 (iOS immersiveBars.audio parity): the audiobook surface is
+    // the ONE reader that never hid its title bar — the EPUB/DOC/PDF readers
+    // all toggle the hoisted chromeHidden from a surface tap, so their title
+    // rows leave with the chapter bar and bottom chrome in both orientations,
+    // while this one's persisted in both. iOS toggles the same key from a
+    // plain tap anywhere on the view (BookAudioReaderView.swift:191
+    // `.onTapGesture { immersiveBarsHidden.toggle() }`), so the gesture lands
+    // on the whole surface here too — a tap on a control or the chapter list
+    // does its own job instead of toggling.
+    chromeHidden: androidx.compose.runtime.MutableState<Boolean>,
+) {
+    val context = LocalContext.current
     val audio = vm.audioBooks
     val activeBook by audio.activeBook.collectAsState()
     val playing by audio.isPlaying.collectAsState()
@@ -1854,7 +1868,24 @@ private fun AudioReader(vm: SpeechnotesViewModel, book: Book) {
     // Landscape: the rail carries the transport (iOS PlaybackRail).
     val landscape = com.speechnotes.app.ui.playback.isLandscape()
 
-    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    Row(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp)
+            // The immersive toggle: iOS's `.onTapGesture { immersiveBarsHidden
+            // .toggle() }` on the whole view. A tap on a control (slider,
+            // buttons, the rail) is consumed by that control and never reaches
+            // here; a tap on the surface hides the title bar with the rail's
+            // minimize state left alone (iOS keeps the rail too).
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = {
+                        Haptics.tap(context)
+                        chromeHidden.value = !chromeHidden.value
+                    },
+                )
+            },
+    ) {
     Column(Modifier.weight(1f)) {
         Surface(
             shape = MaterialTheme.shapes.large,
@@ -2046,7 +2077,14 @@ private fun AudioReader(vm: SpeechnotesViewModel, book: Book) {
                             tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                 },
-                    modifier = Modifier.fillMaxSize(),
+                    // Unit CHROME-2: the rows were inert — iOS's chapter sheet
+                    // plays a chapter on tap (BookAudioReaderView's
+                    // chapterSheet Button { playChapter(index) }), and this
+                    // list is the same surface.
+                    modifier = Modifier.fillMaxSize().clickable {
+                        Haptics.tap(context)
+                        startPlayback(index, 0)
+                    },
                 )
             }
         }

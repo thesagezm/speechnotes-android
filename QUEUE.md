@@ -497,7 +497,14 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   — the Books shelf drops its title bar when the keyboard is up) and
   SELECTION-READFROM is DONE (2026-12-01 — the EPUB/DOC WebView's
   "Read from here"; see Completed Units), both in the Completed Units
-  records. NEXT UNIT: FILE-PICKER-1 (watch — no code unless the NPE
+  records. NEXT UNIT: **CHROME-2 is DONE (2026-12-01 — the audiobook
+  reader's title bar joins the immersive toggle, and the whole chrome
+  matrix is re-verified in both orientations); the next unit is the user's
+  two new asks: PROGRESS-INDICATORS (verify downloads + BookDrop sending
+  show progress) and LINUX-TOC-PORT (port speechnotes-linux's NCX stack-
+  parser: depth per navPoint + the row's own label/href so a textbook's
+  Volume/Part/Chapter hierarchy survives).** FILE-PICKER-1 stays a watch
+  item (no code unless the NPE
   recurs), then FMT-4 / FMT-3-RUST-1 as their own units, and FMT-3's
   device spot-check folds into the next books wave** (SELECTION-READFROM's
   device pass already re-confirmed the mobi chapter-1 body speaks, so the
@@ -1646,6 +1653,35 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-12-01 LATER — Unit CHROME-2 (the user's "the title bar must hide
+  like everything else" report) — code + device verification + commit DONE;
+  APKs delivered.** The full 2-orientation matrix was run on the device:
+  EPUB (both), DOC, PDF, audiobook, notes editor. EPUB/DOC/PDF + notes
+  were ALREADY correct (CHROME-1's hoisted chromeHidden; the report's
+  symptom is the pre-CHROME-1 shape — if the user is on an APK built
+  before 2026-11-18, that is exactly it). The audiobook reader was the
+  real gap: it had NO tap-to-hide at all — now it toggles the same
+  chromeHidden from a tap anywhere on the surface (iOS
+  immersiveBars.audio parity), and its chapter rows were inert (no click
+  handler) — they now play the chapter (iOS chapterSheet parity). Device
+  evidence: sn-audio-tap (landscape hide), sn-audio-port-tap (portrait
+  hide + restore), sn-audio-chplay2 (chapter row → Paused), plus the
+  already-correct surfaces' screenshots in the Completed Units entry.
+  Next: the user's two NEW asks, queued in that order —
+  **PROGRESS-INDICATORS** ("downloads and anything like sending with
+  bookdrop… verify that all that stuff has a progress indicator") and
+  **LINUX-TOC-PORT** ("include the recent changes to the speechnotes
+  linux app that made the TOC for Nelson's Textbook of Pediatrics show
+  the correct TOC and link well"). For the TOC port the Linux commit is
+  `75f1ce9` (2026-12-01, "books: the contents the reader never saw…"):
+  the NCX parser is now a STACK parser giving every navPoint its own
+  label/href/depth; Android's DOM-based `EpubInfo.NcxDelegate` already
+  keeps every row (no missing-container bug) but emits NO depth, so the
+  Android port is: compute each navPoint's nesting depth (parent-chain
+  count) and carry it through `BookTocEntry.depth`, which the Contents
+  sheet already indents. Check Android's parse against the Linux test
+  (`a_nested_ncx_keeps_every_row_its_own_label_and_its_own_depth`).
+
 - **2026-12-01 HANDOVER #7 (Unit SELECTION-READFROM — code + device
   verification + commit DONE; APKs delivered).** The queued
   SELECTION-READFROM unit shipped (see Completed Units for the full
@@ -2047,6 +2083,59 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-12-01 — Unit CHROME-2: the audiobook reader gets the immersive
+  tap (its title bar now hides like every other reader), and the
+  immersive chrome is re-verified on EVERY surface in BOTH orientations —
+  DONE (Waydroid-verified end-to-end; 463/463 green, both split APKs
+  rebuilt + x86_64 installed).** User report (2026-12-01): "make sure the
+  title bar can be hidden the way everything hides in both landscape and
+  portrait … for both books and notes … so far when I tap to hide only
+  the chapter bar hides the title bar remains."
+
+  **What the device pass actually found.** A fresh 6-surface, 2-orientation
+  matrix (EPUB / DOC mobi / PDF / audiobook × landscape + portrait, plus
+  the notes editor):
+  - **EPUB (both), DOC (landscape), PDF (landscape): ALREADY CORRECT.**
+    CHROME-1's hoisted `chromeHidden` did the job — one tap hides the
+    outer title row, the chapter bar and the bottom chrome together, a
+    second tap restores all of them (screenshots sn-reader-tap1,
+    sn-doc-tap, sn-pdf-tap, sn-epub-port-tap). The report's symptom
+    ("only the chapter bar hides, the title bar remains") is the
+    PRE-CHROME-1 shape — if the user is on an APK built before 2026-11-18
+    (e.g. the v0.1.5 release), that is exactly what it looks like, and the
+    rebuilt APK closes it. Verified rather than assumed: every bar that
+    hides in landscape hides in portrait too, same gesture.
+  - **Audiobook: THE ONE REAL GAP — no tap-to-hide at all.** iOS hides the
+    nav bar from a tap anywhere on the view
+    (BookAudioReaderView.swift:188 `.toolbar(immersiveBarsHidden ?
+    .hidden : .visible, for: .navigationBar)` + :191
+    `.onTapGesture { immersiveBarsHidden.toggle() }`), and Android's
+    `AudioReader` had no chrome state wired to it — the title row
+    persisted in BOTH orientations. Fixed: `chromeHidden` is now passed to
+    `AudioReader` and toggled by a `detectTapGestures` on the whole
+    surface (a tap on a control is consumed by that control, so the
+    slider/buttons/rail keep working). Device: landscape tap → title row
+    gone, tap → restored; portrait the same (sn-audio-tap,
+    sn-audio-port-tap).
+  - **Audiobook chapter rows were INERT** (found while verifying the
+    above): the inline chapter `ListItem`s had no click handler, so no
+    chapter could be played from the list — iOS's chapter sheet has
+    `Button { playChapter(index) }` on every row. Fixed with
+    `Modifier.clickable` → `Haptics.tap` + `startPlayback(index, 0)`.
+    Device: tapping a row starts that chapter (transport flips to Paused,
+    sn-audio-chplay2).
+  - **Notes editor: ALREADY CORRECT.** While READING (markdown preview or
+    read-along) a tap hides the top bar in BOTH orientations
+    (sn-note-tap, sn-note-port-tap); while EDITING the bar stays, matching
+    iOS on purpose (`NoteEditorView.chromeHidden` is computed off the
+    surface so entering edit restores the chrome — the round-5 "user
+    stranded without a back button" fix).
+  - **iOS divergences checked and LEFT ALONE:** iOS's landscape
+    PlaybackRail does NOT hide with the immersive toggle either (its view
+    has no `immersiveBarsHidden` input), so Android's rail staying matches
+    the reference; the EPUB paginated middle-third tap-only nuance is
+    reader.js's own (left/right thirds page-turn).
 
 - **2026-12-01 — Unit SELECTION-READFROM: the EPUB/DOC WebView selection
   carries a "Read from here" action — DONE (Waydroid-verified end-to-end
