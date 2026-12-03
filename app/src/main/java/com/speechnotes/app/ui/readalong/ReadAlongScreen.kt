@@ -160,28 +160,40 @@ fun ReadAlongScreen(
             // (a passage can finally leave the surface), while the
             // per-paragraph tap keeps its speak-from-here: the container only
             // claims long-press and handle drags, never the plain tap.
+            //
+            // ONE child, always: a SelectionContainer lays its children out
+            // with Compose's internal SimpleLayout, which measures every
+            // child with the same constraints and places them ALL AT (0, 0).
+            // One child per paragraph therefore stacked every row on top of
+            // the others — and, worse, every row's positionInParent().y
+            // collapsed to 0, so the center-follow had no geometry to follow
+            // (the markdown preview had the same defect, device-proven). One
+            // Column inside the container is the fix; the paragraph spacing
+            // moves onto that Column.
             SelectionContainer {
-                for ((start, line) in paragraphs) {
-                    val annotated = annotated(line, start, range)
-                    Text(
-                        text = annotated,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontSize = (17 * scale).sp,
-                        lineHeight = (26 * scale * themeState.readerLineSpacing.toFloat()).sp,
-                        // Tap-a-paragraph-to-speak (iOS ReadAlongView): the tap
-                        // restarts the CURRENT session's text sentence-snapped at
-                        // this paragraph, keeping the note/book identity — the
-                        // book's auto-advance chain stays armed.
-                        modifier = Modifier
-                            .onGloballyPositioned { coords ->
-                                geometry[start] =
-                                    coords.positionInParent().y.toInt() to coords.size.height
-                            }
-                            .clickable {
-                                Haptics.tap(context)
-                                vm.player.playFromCurrent(start)
-                            },
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy((12 * themeState.readerBlockSpacing).dp)) {
+                    for ((start, line) in paragraphs) {
+                        val annotated = annotated(line, start, range)
+                        Text(
+                            text = annotated,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontSize = (17 * scale).sp,
+                            lineHeight = (26 * scale * themeState.readerLineSpacing.toFloat()).sp,
+                            // Tap-a-paragraph-to-speak (iOS ReadAlongView): the tap
+                            // restarts the CURRENT session's text sentence-snapped at
+                            // this paragraph, keeping the note/book identity — the
+                            // book's auto-advance chain stays armed.
+                            modifier = Modifier
+                                .onGloballyPositioned { coords ->
+                                    geometry[start] =
+                                        coords.positionInParent().y.toInt() to coords.size.height
+                                }
+                                .clickable {
+                                    Haptics.tap(context)
+                                    vm.player.playFromCurrent(start)
+                                },
+                        )
+                    }
                 }
             }
         }

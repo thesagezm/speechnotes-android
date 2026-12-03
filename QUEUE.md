@@ -81,6 +81,32 @@ Handover ("HARRY1 CLOSE-OUT").
 
 ## User Feedback Pending
 
+0. **2026-12-03 — ACUTE: the markdown preview collapses its text + the
+   floating bubble vanishes on navigation (user, jumps the queue):
+   CODE COMPLETE + DEVICE-VERIFIED 2026-12-03, awaiting commit.** The
+   user reported: *"the text in notes is colapsing on itself in a very
+   visually unapealing way wnhen i press render markdown.... the floating
+   buble shouuld bbe abble too pesist even when i open another book or
+   another note... it disapears when i do so"*. Two bugs, both root-caused
+   and fixed (evidence per bug above under In Flight / Completed Units):
+   (a) `SelectionContainer` lays out EVERY child with Compose's internal
+   `SimpleLayout`, which measures all children with the SAME constraints
+   and places them ALL AT (0, 0) — it is built for one selectable text,
+   never a list of blocks. The preview emitted one child per markdown
+   block and read-along one child per paragraph, so every row piled onto
+   the same origin (uiautomator caught the proof: preview text nodes
+   squeezed into 8-px-wide boxes at one y). Both surfaces now emit ONE
+   child — a `Column` — inside the container, which also restored
+   read-along's `positionInParent().y` geometry (its center-follow had
+   nothing to follow, every row reporting y=0). Device-verified: the
+   `gutenberg-style` note renders normal stacked wrapped paragraphs, and
+   the read-along surface shows the sounding sentence highlighted in a
+   scrolling list. (b) The collapsed mini-player bubble was gated on
+   `&& !suppressed`, and a book/note reader sets suppression for its whole
+   session, so the bubble disappeared on navigation. Dock ownership is now
+   computed WITHOUT suppression and only the EXPANDED bar honours it (it
+   would stack on a reader's own transport); the bubble follows the owner.
+   Device-verified open.
 0. **2026-12-01/02 — PROGRESS-INDICATORS (user: "downloads and anything like
    sending with bookdrop… just verify that all that stuff has a progress
    indicator"): CLOSED 2026-12-02.** The audit found the download and send
@@ -416,6 +442,57 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
+- **PREVIEW-COLLAPSE + BUBBLE-PERSIST: CODE COMPLETE + DEVICE-VERIFIED
+  (2026-12-03) — 3 files (+162/-123), awaiting commit.** The user's two
+  acute reports (above), both root-caused on the DEVICE rather than by
+  reading:
+  - **ROOT CAUSE (proved by decompiling Compose 1.9.1 from the cached
+    `foundation-release.aar` with `javap`, not by guessing):**
+    `SelectionContainer` composes its children through Compose's internal
+    `SimpleLayout` (`androidx.compose.foundation.text.selection.
+    SimpleLayoutKt`), whose MeasurePolicy measures EVERY child with the
+    SAME incoming constraints, sizes the container to
+    `max(childWidth) × max(childHeight)`, and places EVERY child at
+    **(0,0)**. It is built for a single selectable text, not a list of
+    blocks. **A SelectionContainer must therefore have exactly ONE child.**
+  - **(a) the preview collapse:** `NoteEditorScreen.MarkdownPreview`
+    emitted one child per markdown block inside the container → every
+    paragraph, heading, list item, quote and table stacked on one origin.
+    uiautomator proof: `'START OF THE PROJECT GUTENBERG…' bounds
+    [674,136][682,167]` — an 8-px-wide box (the widest child sets the
+    container width, so a wrapped line's box is crushed to its longest
+    word). Fix: the container now wraps ONE `Column` that holds the
+    `blocks.forEach { … }`; the block body was re-indented +4 by script and
+    the closing braces verified (`}` when / `}` forEach / `}` Column /
+    `}` SelectionContainer).
+  - **(a) the same defect in read-along:** `ReadAlongScreen` emitted one
+    `Text` per paragraph inside its container. Beyond the pile, this
+    destroyed the RAL-1a measured center-follow: `positionInParent().y`
+    reported 0 for every row, so no row ever had geometry to follow.
+    Fix: one `Column(verticalArrangement = Arrangement.spacedBy((12 *
+    themeState.readerBlockSpacing).dp))` inside the container, with the
+    paragraph spacing moved inward because the outer scrolling Column's
+    own `spacedBy` no longer reaches past the container's single child.
+  - **(b) the bubble vanishing:** `MiniPlayerOverlay` computed
+    `bookBarVisible`/`noteBarVisible` WITH `&& !suppressed`, and
+    `BookReaderScreen` sets `vm.miniPlayerSuppressed = true` for its whole
+    session — so with the player collapsed, opening any book (or a note
+    whose transport owns the session) removed the bubble. Fix: dock
+    ownership is now computed WITHOUT suppression (`exportOwnsDock` /
+    `bookOwnsDock` / `noteOwnsDock`); the EXPANDED bars still honour it
+    (they would sit on top of a reader's own transport, which is a real
+    collision), and the COLLAPSED bubble follows the owner — it is small,
+    edge-snapped and stacks with nothing, so it floats over the reader.
+  - **Device verification (2026-12-03, x86_64 APK, md5 of the installed
+    `base.apk` matches the build output `23fc3a99…` — taken BEFORE drawing
+    conclusions):** the `gutenberg-style` note's preview renders normal
+    stacked, wrapped paragraphs (title / author line / heading / chapter
+    headings / long paragraphs); the read-along surface renders the same
+    text stacked with the sounding sentence highlighted teal in a
+    scrolling Column; both text dumps show full-width, multi-line-height
+    boxes (e.g. a paragraph at `[22,347][650,440]`) instead of 8-px slivers.
+  - 476/476 JVM green (no new pins — the fix is layout-only; the pure rule
+    it corrects lives in Compose, not in `logic/`).
 - **PROGRESS-INDICATORS + FILE-PICKER-1: COMPLETE (2026-12-02) — one unit,
   476/476 green, both split APKs rebuilt + x86_64 installed + exercised.**
   The user's ask ("downloads and anything like sending with bookdrop… just
@@ -1752,6 +1829,56 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-12-03 HANDOVER #9 — Unit PREVIEW-COLLAPSE + BUBBLE-PERSIST
+  (code + device verification DONE; commit + push + APK delivery are the
+  next step).** The user's two acute reports are fixed and the tree was
+  left DIRTY with exactly three modified files — `NoteEditorScreen.kt`,
+  `ReadAlongScreen.kt`, `MiniPlayerOverlay.kt` (+162/-123) — with QUEUE.md
+  updated in the same pending commit. Root cause (both bugs share it):
+  Compose's `SelectionContainer` lays out its children with the internal
+  `SimpleLayout`, which measures every child with the same constraints and
+  places them ALL AT (0, 0); it is built for ONE selectable text. The
+  markdown preview (one child per block) and read-along (one child per
+  paragraph) both violated that, so every row piled onto one origin —
+  device-proven by 8-px-wide text boxes — and read-along's
+  `positionInParent().y` geometry collapsed to 0 (breaking the RAL-1a
+  center-follow). Both now emit ONE Column inside the container. The
+  bubble bug: the collapsed bubble was gated on `&& !suppressed` and a
+  reader/editor sets suppression for its whole session, so it vanished on
+  navigation; suppression now applies to the EXPANDED bar only.
+  **Device evidence (x86_64 APK, installed base.apk md5 = the build's
+  `23fc3a99…`, checked before drawing conclusions):** the
+  `gutenberg-style` note's preview renders stacked wrapped paragraphs
+  (full-width multi-line text boxes, no slivers); read-along renders the
+  same list with the sounding sentence highlighted teal, scrolling.
+  **Lesson recorded (cost a false detour):** `adb shell uiautomator dump`
+  on this image can return a STALE cached XML — it once served the
+  previous screen while the launcher was in front, which made two
+  navigation attempts look broken. `dumpsys window | grep mCurrentFocus`
+  settles which window is actually on top; always re-dump (and remove the
+  old /sdcard/ui.xml) after a screen change.
+  **Second lesson (my own mistake, recovered with no data loss):** the
+  gutenberg-style note was accidentally DELETED — the notes-list row's
+  action buttons sit at the row's right edge, and a tap meant for the
+  row's play button hit Delete (list coords: Delete ≈ x≈1780, y≈456).
+  It was recovered intact from Recently Deleted (Settings → … or Notes →
+  Sort → "Recently deleted") and the count is back to 5. Sorting out the
+  note-row hit targets (play vs Delete too close together) is a real
+  finding for the next unit, not a footnote.
+  **Device state:** Waydroid RUNNING at the IP from `waydroid status`,
+  adb connected, x86_64 APK of the pending commit installed,
+  user_rotation 0 (landscape 1920×1041), notes list on screen, shelf
+  corpus intact, BookDrop receiver OFF (not needed here).
+  **Next unit order:** commit+push+deliver this unit → the user's NEW
+  feedback (2026-12-03, below under User Feedback Pending: the left-click
+  options menu is hard to hit, PASTE doesn't work when starting to edit a
+  note, and tapping a point in a note to start typing collides with the
+  options menu / Speak-from-here; plus "Speak from here" must be an option
+  in the left-click/long-press/text-selection menu of ALL books and notes,
+  not just EPUB) → LINUX-TOC-PORT → LARGE-BOOK-1 → FMT-4 → FMT-3-RUST-1 →
+  A6's manual long-press-copy check. Another agent is taking the rapid-
+  OCR + read-along-in-books ask, so that surface is NOT mine.
+
 - **2026-12-02 HANDOVER #8 (Unit PROGRESS-INDICATORS + FILE-PICKER-1 —
   code + device verification + commit DONE; APKs delivered).** The user's
   progress-indicator ask is closed: downloads and both BookDrop directions
@@ -2211,6 +2338,22 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-12-03 — PREVIEW-COLLAPSE + BUBBLE-PERSIST (the user's two acute
+  reports, one unit, device-verified, +162/-123 in 3 files).** See In
+  Flight / Session Handover #9 for the root cause and the per-surface
+  evidence. Summary: `SelectionContainer` must have exactly ONE child
+  (Compose's internal `SimpleLayout` stacks all children at (0,0)); the
+  markdown preview and the read-along surface each emitted many, so every
+  block piled onto one origin and read-along's center-follow geometry
+  collapsed to 0. Both now wrap a single Column, so the preview stacks and
+  wraps normally and read-along follows again (476/476 green). The
+  collapsed mini-player bubble was gated on the suppression flag that a
+  reader/editor sets for its whole session, so it vanished on navigation;
+  dock ownership is now suppression-free and only the expanded bar stands
+  down where it would stack. NOTE: the note-row action hit targets are
+  worth revisiting — a tap meant for the row's play button hit Delete and
+  binned the note (recovered intact from Recently Deleted).
 
 - **2026-12-02 — Unit PROGRESS-INDICATORS (+ FILE-PICKER-1) — DONE
   (Waydroid-verified; 476/476 green, both split APKs rebuilt, x86_64

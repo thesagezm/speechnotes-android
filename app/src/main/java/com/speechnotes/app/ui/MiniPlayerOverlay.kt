@@ -121,10 +121,22 @@ fun MiniPlayerOverlay(
     // play from the editor's own transport produced NO bar anywhere, on any
     // tab. Suppress only once the editor/reader is actually showing its
     // transport for a live session.
-    val exportBarVisible = wavURL != null
-    val bookBarVisible = audioBook != null && wavURL == null && !suppressed
-    val noteBarVisible = state.isActive && !vm.player.isAuditioning &&
-        audioBook == null && wavURL == null && !suppressed
+    //
+    // The suppression applies to the EXPANDED bar only. The collapsed form is
+    // a small corner bubble that stacks with nothing — it floats over the
+    // reader's own transport instead of sitting on top of it — and it is
+    // the user's way back to whatever is speaking. It used to vanish the
+    // moment a book or a note opened (the reader sets the suppression for
+    // its whole session), which is exactly the "the bubble disappears when I
+    // open another book or note" report. The bubble now survives the
+    // navigation; the expanded bar still stands down where it would stack.
+    val exportOwnsDock = wavURL != null
+    val bookOwnsDock = audioBook != null && wavURL == null
+    val noteOwnsDock = state.isActive && !vm.player.isAuditioning && audioBook == null && wavURL == null
+
+    val exportBarVisible = exportOwnsDock
+    val bookBarVisible = bookOwnsDock && !suppressed
+    val noteBarVisible = noteOwnsDock && !suppressed
 
     val prefs = remember {
         vm.context.getSharedPreferences("speechnotes", android.content.Context.MODE_PRIVATE)
@@ -209,13 +221,17 @@ fun MiniPlayerOverlay(
                 haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 vm.miniPlayerCollapsed = false
             }
-            if (exportBarVisible) {
+            // The bubble follows the DOCK OWNER, not the suppression: it
+            // keeps floating over a reader or an editor (the user's ask —
+            // "the bubble should persist even when I open another book or
+            // another note").
+            if (exportOwnsDock) {
                 EdgeSnappingBubble(prefs) { ExportBubble(onExpand = ::expand) }
-            } else if (bookBarVisible) {
+            } else if (bookOwnsDock) {
                 EdgeSnappingBubble(prefs) {
                     AudioBookBubble(playing = audioPlaying, onExpand = ::expand)
                 }
-            } else if (noteBarVisible) {
+            } else if (noteOwnsDock) {
                 EdgeSnappingBubble(prefs) {
                     MiniPlayerBubble(state = state, progress = progress, onExpand = ::expand)
                 }
