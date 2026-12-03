@@ -265,7 +265,12 @@ class ModelManager(private val context: Context) {
 
     // MARK: - Joplin .jex export + share
 
-    fun exportJex(notes: List<Note>, notebooks: List<Notebook>, scopeSuffix: String = ""): File? {
+    fun exportJex(
+        notes: List<Note>,
+        notebooks: List<Notebook>,
+        scopeSuffix: String = "",
+        onNote: ((done: Int, total: Int) -> Unit)? = null,
+    ): File? {
         val payloads = com.speechnotes.app.logic.JexExport.buildArchive(
             notes = notes.filter { it.deletedAt == null }.map { note ->
                 com.speechnotes.app.logic.JexExport.NotePayload(
@@ -288,6 +293,7 @@ class ModelManager(private val context: Context) {
                     createdAt = nb.createdAt,
                 )
             },
+            onNote = onNote,
         )
         val out = File(AppFiles.exportsDir, com.speechnotes.app.logic.JexExport.fileName(scopeSuffix))
         return runCatching {

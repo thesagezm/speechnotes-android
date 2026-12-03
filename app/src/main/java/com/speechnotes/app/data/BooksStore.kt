@@ -1,6 +1,7 @@
 package com.speechnotes.app.data
 
 import com.speechnotes.app.logic.AppFiles
+import com.speechnotes.app.logic.ProgressSample
 import com.speechnotes.app.model.Book
 import com.speechnotes.app.model.BookChapter
 import com.speechnotes.app.model.BookTocEntry
@@ -23,6 +24,16 @@ class BooksStore {
 
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
+
+    /**
+     * The import's live byte position (the copy of the picked/received file
+     * into the library). Null when nothing imports. The shelf renders this
+     * as a determinate bar with the file's name — the copy of a 300 MB
+     * audiobook used to show only a spinner, so there was no way to tell a
+     * slow disk from a hung import.
+     */
+    private val _importProgress = MutableStateFlow<ProgressSample?>(null)
+    val importProgress: StateFlow<ProgressSample?> = _importProgress.asStateFlow()
 
     private val _importError = MutableStateFlow<String?>(null)
     val importError: StateFlow<String?> = _importError.asStateFlow()
@@ -109,14 +120,24 @@ class BooksStore {
     }
 
     /** Import result — the caller (import pipeline) fills in chapters/cover. */
-    fun beginImport(): Book {
+    fun beginImport(fileName: String = ""): Book {
         _isImporting.value = true
         _importError.value = null
+        // Total 0 until the copy knows the size: the first frames of an
+        // import are honestly indeterminate.
+        _importProgress.value = ProgressSample(fileName, 0, 0)
         return Book()
+    }
+
+    /** The copy loop's live position; safe from the IO thread it runs on. */
+    fun reportImportProgress(done: Long, total: Long) {
+        val current = _importProgress.value ?: return
+        _importProgress.value = current.copy(done = done, total = total)
     }
 
     fun endImport(book: Book?, error: String? = null) {
         _isImporting.value = false
+        _importProgress.value = null
         if (book != null) {
             val content = runCatching { Persistence.json.encodeToString(book) }.getOrNull()
             if (content != null) {

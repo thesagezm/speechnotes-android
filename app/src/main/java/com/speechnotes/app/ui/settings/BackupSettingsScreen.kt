@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,11 @@ fun BackupSettingsScreen(vm: SpeechnotesViewModel, onBack: () -> Unit) {
     ) { uri -> uri?.let { vm.importJex(it) } }
 
     SettingsSubpage(title = "Backup", onBack = onBack) {
+        // The .jex archive's live position — packaging (export) or restoring
+        // (import). Lives on the PAGE, not in the export sheet, so it stays
+        // visible once the sheet has dismissed itself to get out of the way.
+        val jexProgress by vm.jexProgress.collectAsState()
+        jexProgress?.let { com.speechnotes.app.ui.TransferProgressBar(it) }
         SettingsCard("Backup") {
             // Multi-notebook export scope (iOS BackupExportView parity):
             // pick notebooks before writing the .jex. Default = all.
@@ -95,8 +101,11 @@ fun BackupSettingsScreen(vm: SpeechnotesViewModel, onBack: () -> Unit) {
                                 val suffix = if (exportScope.isEmpty()) "" else {
                                     com.speechnotes.app.logic.JexExport.scopeSuffix(selectedNotebooks.map { it.name })
                                 }
-                                val file = vm.models.exportJex(scopedNotes, selectedNotebooks, suffix)
-                                if (file != null) vm.models.share(file) else vm.showToast("Export failed")
+                                // Async + progress: packaging a library used
+                                // to run straight in this click handler —
+                                // seconds of frozen settings page, with no
+                                // indication that anything was happening.
+                                vm.exportJexAsync(scopedNotes, selectedNotebooks, suffix)
                             },
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Export ${if (exportScope.isEmpty()) "all notes" else "${exportScope.size} notebook(s)"}") }

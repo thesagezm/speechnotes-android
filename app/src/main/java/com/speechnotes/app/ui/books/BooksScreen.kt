@@ -44,7 +44,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -95,8 +94,11 @@ fun BooksScreen(
 ) {
     val books by vm.books.books.collectAsState()
     val deletedBooks by vm.books.deletedBooks.collectAsState()
-    val isImporting by vm.books.isImporting.collectAsState()
     val importError by vm.books.importError.collectAsState()
+    // PROGRESS-INDICATORS (user): the picked/received file's copy into the
+    // library reports a real byte fraction, so a 300 MB audiobook shows how
+    // far it has got instead of a spinner that could mean anything.
+    val importProgress by vm.books.importProgress.collectAsState()
 
     // Covers are rendered by a quiet IO pass; re-enter the shelf while it's
     // still working (or re-import a book) and this picks the new files up
@@ -138,15 +140,6 @@ fun BooksScreen(
                 TopAppBar(
                     title = { Text("Books") },
                     actions = {
-                        if (isImporting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .padding(4.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(Modifier.size(12.dp))
-                        }
                         if (deletedBooks.isNotEmpty()) {
                             IconButton(onClick = onOpenRecycleBin) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Recently deleted books")
@@ -192,6 +185,9 @@ fun BooksScreen(
         // keyboard instead of under it — an iOS-shelf detail: the filtered
         // results stay scrollable to the very last row.
         Column(Modifier.padding(padding).imePadding()) {
+            // The import bar is the FIRST thing under the app bar: it is the
+            // only surface that answers "is my book landing?".
+            importProgress?.let { progress -> com.speechnotes.app.ui.TransferProgressBar(progress) }
             if (books.isNotEmpty()) {
                 OutlinedTextField(
                     value = query,

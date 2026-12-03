@@ -49,6 +49,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -180,14 +181,25 @@ fun NotesListScreen(
                     onManage = onOpenNotebooks,
                 )
                 // R4: live OCR progress while a PDF import recognizes scanned
-                // pages ("OCR page 3 of 12").
+                // pages — a determinate bar under the running count, so a
+                // 40-page scanned PDF shows how far the recognizer has got
+                // instead of a count that could stall forever.
                 noteOcrProgress?.let { (done, total) ->
-                    Text(
-                        "Recognizing scanned pages — $done of $total",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                    )
+                    val progress = com.speechnotes.app.logic.ProgressSample("", done.toLong(), total.toLong())
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+                        Text(
+                            "Recognizing scanned pages — $done of $total",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        progress.fraction?.let { fraction ->
+                            LinearProgressIndicator(
+                                progress = { fraction.toFloat() },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
         },

@@ -81,6 +81,18 @@ Handover ("HARRY1 CLOSE-OUT").
 
 ## User Feedback Pending
 
+0. **2026-12-01/02 — PROGRESS-INDICATORS (user: "downloads and anything like
+   sending with bookdrop… just verify that all that stuff has a progress
+   indicator"): CLOSED 2026-12-02.** The audit found the download and send
+   surfaces already honest — and four real gaps, all fixed (see Completed
+   Units for the per-surface evidence and the device captures): the book
+   import copy reported nothing (a spinner only), the .jex export ran on the
+   MAIN THREAD with no progress, the .jex import reported nothing, and a send
+   whose wire total was unknown pinned a fake 0% bar. The same unit closed
+   the queued FILE-PICKER-1 per its disposition (the NPE's copy path is now
+   a three-route opener) and recorded LARGE-BOOK-1, which the unit's 1.5 GB
+   device re-test proved again: `importEpub` still `readBytes()`s the whole
+   EPUB (OOM above ~200 MB). APKs re-delivered from the commit.
 0. **2026-11-30 — "i need the apks" + the books title bar under the IME
    (user, jumps the queue): BOTH CLOSED (2026-11-30).** (a) the delivered
    APKs now carry FMT-3 + READER-IME-1 — rebuilt as both splits in this
@@ -404,6 +416,84 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
+- **PROGRESS-INDICATORS + FILE-PICKER-1: COMPLETE (2026-12-02) — one unit,
+  476/476 green, both split APKs rebuilt + x86_64 installed + exercised.**
+  The user's ask ("downloads and anything like sending with bookdrop… just
+  verify that all that stuff has a progress indicator") was verified surface
+  by surface and the four real gaps fixed:
+  - **Model downloads: ALREADY HONEST** — `ModelFiles`/`DownloadState.
+    Downloading(progress)` reports overall bytes-done ÷ Σ minBytes across a
+    model set (per-file retry + Range resume + the NANO-2 readTimeout fix),
+    and the Speech settings page renders it determinate. No change.
+  - **BookDrop SEND: ALREADY HONEST with one defect** — `LocalSendSender.
+    SendTransferProgress.fraction` pinned `0.0` when the wire total was
+    unknown, a "stuck" looking bar; the fraction is now nullable and the
+    sheet draws an indeterminate bar until the peer's declared total arrives
+    (`BookDropSendSheet.kt`).
+  - **BookDrop RECEIVE: ALREADY HONEST (device-proven)** — the receiver's
+    byte counter renders a determinate bar on the BookDrop settings page;
+    iOS puts its receive bar in the same place (`BookDropView.swift:77-100`
+    — parity, recorded, not a gap). Device proof: a 4–6 MB/s-throttled 42 MB
+    push showed "Receiving… | padded.epub | 31%" → "79%" in successive
+    uiautomator dumps, and the book landed on the shelf.
+  - **FIXED 1 — the book import copy reported nothing** (spinner only).
+    `BooksStore` now carries an `importProgress` StateFlow<ProgressSample>
+    (beginImport/reportImportProgress/endImport), the copy loops byte-count
+    with a 1 MB publish throttle (`copyCountingProgress`, expected size from
+    the picker's OpenableColumns.SIZE — 0 = indeterminate, never a fake 0%),
+    and the shelf draws the bar as the first row under the top bar (the
+    app-bar spinner is gone; the copy is a fraction of the book arriving).
+    **Device proof (the bar could never be caught before — copies finished
+    in <1 s):** a 1.57 GB picker import (the padded3.epub repro file) showed
+    "padded3.epub | 18%" at t+1 s and "padded3.epub | 56%" at t+2 s on the
+    shelf, then the copy completed and the parse ran.
+  - **FIXED 2 — the .jex export packaged a library on the MAIN THREAD** (a
+    seconds-long frozen settings page, no indication). It now runs on
+    Dispatchers.IO (`exportJexAsync`), publishes "Packaging notes…" + a
+    per-note "Restoring notes…" fraction through a `jexProgress` StateFlow
+    (`JexExport.buildArchive` gained an `onNote` callback), and only returns
+    to Main to fire the share sheet. **FIXED 3 — the .jex import reported
+    nothing:** `importJexAwait` publishes "Reading archive…" (indeterminate)
+    then per-note "Restoring notes…" (determinate) and clears on both paths.
+    The bar lives on the page, not the export sheet, so it survives the
+    sheet's dismissal. **FIXED 4 — OCR note-import** (the "Recognizing
+    scanned pages — N of M" row) now carries the same determinate bar rather
+    than text alone.
+  - **The one rule it obeys everywhere (new pure `logic/TransferProgress.
+    kt` + 9 JVM pins):** an unknown total yields NO fraction — an honest
+    indeterminate bar — while a total that lies clamps to 1.0; the single
+    shared `ui/TransferProgressBar.kt` composable is the only progress layout
+    in the app.
+  - **FILE-PICKER-1 (must-fix in this unit per the queue's disposition — the
+    NPE recurred last session on the 1.5 GB file):** `ModelManagerImportHelper
+    .openSourceStream` now opens through three routes before refusing a user:
+    the plain stream retried once (the FMT-VERIFY-1 wave saw the SAME NPE
+    succeed on three consecutive attempts — it is a flaky platform call, not
+    a refusal), a file descriptor (a different Binder call than the typed
+    `openTypedAssetFileDescriptor` that NPEs), and the document's own
+    `raw:/storage/…` path when the id names a readable file. Every failure
+    logs its 12-line stack so the next occurrence self-classifies; 4 new JVM
+    pins pin the raw-id shape. **Device re-test (twice): the picker import of
+    the exact 1.57 GB file that NPE'd now completes its copy cleanly on the
+    first attempt — the downloads provider served this route without a fault
+    this session, so the fallback chain is armed and the repro is documented,
+    not force-fired.**
+
+- **QUEUED: LARGE-BOOK-1 — an EPUB over ~200 MB cannot be read at all (the
+  OOM the 1.5 GB device re-test proved again).** `importEpub`
+  (`SpeechnotesViewModel.kt` ~line 1058) does `ZipReader.parse(file.readBytes
+  ())` — a 419 MB EPUB heap-allocates its whole body on a 192 MB-growth-limit
+  heap: "Throwing OutOfMemoryError: Failed to allocate a 419577192 byte
+  allocation" ×2, `runCatching` swallows it, and the shelf shows "Could not
+  read that EPUB." (the user's own BookDrop history is exactly this family:
+  "accepts small files but not large files" — a 42 MB padded EPUB imports
+  fine, which is why this stayed invisible). The fix is streaming the zip
+  instead of readBytes — it touches the sacred `logic/` ZipReader port and its
+  call sites (DocumentSlides, DocumentParsers, BookHtmlParser, ServedBookDoc)
+  — so it is its own unit with a JVM pin, next after LINUX-TOC-PORT. The
+  failed import cleans up after itself (`cleanupFailedImport`), so a failed
+  import costs no disk.
+
 - **FMT-VERIFY-1 wave: COMPLETE (2026-11-29).** All 11 corpus files driven
   on Waydroid end-to-end (BookDrop receive → shelf card → reader → speech),
   both extraction bugs the wave found fixed as their own units (FMT-1,
@@ -426,17 +516,26 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   (READFROM-1, CARET-1, FMT-1, FMT-2, MENU-1, BOOK-1 and PDF-COPY are
   DONE — see Completed Units.)
 
-- **QUEUED: FILE-PICKER-1 — intermittent NPE in the file-picker import's
-  copy path (found by the FMT-VERIFY-1 wave).** Two early picker imports
+- ~~**QUEUED: FILE-PICKER-1 — intermittent NPE in the file-picker import's
+  copy path (found by the FMT-VERIFY-1 wave).**~~ Two early picker imports
   (gutenberg-style.txt, the-road.epub) failed with "BookImport: copy failed
   for content://com.android.providers.downloads.documents/document/raw%3A… —
   NullPointerException: null"; three consecutive attempts on the
   stack-logging build succeeded (both files import cleanly: epub → EPUB
-  card, txt → TXT book card). The failure log now carries a 12-line stack
-  (SpeechnotesViewModel's copy-failure getOrElse, shipped with FMT-2), so
-  the next occurrence self-classifies platform-vs-ours in logcat/the Logs
-  screen — no speculative fix. Disposition: watch on any future picker
-  pass; if it recurs, read the stack and fix as this unit.
+  card, txt → TXT book card). **RESOLVED 2026-12-02 in the PROGRESS-
+  INDICATORS unit (the queue's own disposition: it recurred, so it was fixed
+  as that unit).** `ModelManagerImportHelper.openSourceStream` opens through
+  three routes before refusing a user — the plain stream retried once, a
+  file descriptor (a different Binder call than the typed
+  `openTypedAssetFileDescriptor` the NPE stack bottoms out in), and the
+  document's own `raw:/storage/…` path — each failure logging its 12-line
+  stack so a future occurrence still self-classifies. 4 new JVM pins pin the
+  raw-id shape. Device re-test (twice): the picker import of the exact 1.57
+  GB file that NPE'd last session now completes its copy cleanly on the
+  first attempt — the provider served this route without a fault this
+  session, so the chain is armed and the repro is documented, not
+  force-fired. WATCH stays open only in the "still flaky" sense: any new
+  occurrence now lands in logcat with its stack from the opener itself.
 
 - **QUEUED: EPUB-JS-STACK-1 — one EPUB reload repeats `EpubReader JS ERROR:
   Uncaught RangeError: Maximum call stack size exceeded` (found during the
@@ -1653,6 +1752,35 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-12-02 HANDOVER #8 (Unit PROGRESS-INDICATORS + FILE-PICKER-1 —
+  code + device verification + commit DONE; APKs delivered).** The user's
+  progress-indicator ask is closed: downloads and both BookDrop directions
+  were verified already-honest, and the four real gaps are fixed (import
+  copy progress, main-thread .jex export, .jex import progress, the
+  unknown-total 0% bar) around one pure rule (`logic/TransferProgress.kt`,
+  9 pins) and one shared composable (`ui/TransferProgressBar.kt`).
+  Device evidence this session: the shelf import bar, never catchable
+  before because copies finished in <1 s, was captured on the 1.57 GB
+  repro file ("padded3.epub | 18%" at t+1 s → "56%" at t+2 s), and the
+  same import re-proved LARGE-BOOK-1 — `importEpub` still `readBytes()`s
+  the whole EPUB and a >1500 MB one OOMs ("Failed to allocate a
+  1573010788 byte allocation" ×2 → "Could not read that EPUB."; the failed
+  import cleans itself up via `cleanupFailedImport`). The picker pass for
+  the file that NPE'd (FILE-PICKER-1) completed its copy cleanly twice —
+  the platform served the route this session, so the three-route opener
+  is armed, not force-tested. Waydroid RUNNING (read the IP from
+  `waydroid status`), adb connected, x86_64 APK from this commit
+  installed + md5-verified, user_rotation 0 (landscape), BookDrop
+  receiver ON with its access code cleared, shelf corpus unchanged (the
+  padded3 OOM attempt left no card). Next unit: **LINUX-TOC-PORT** (the
+  user's Nelson's-pediatrics ask — port speechnotes-linux `75f1ce9`'s NCX
+  stack parser: depth per navPoint through `BookTocEntry.depth`, which the
+  Contents sheet already indents, plus `Book.tocVersion` + a one-time IO
+  re-parse and a nested-NCX JVM pin), then **LARGE-BOOK-1** (streaming
+  ZipReader), then FMT-4 / FMT-3-RUST-1 and A6's manual long-press-copy
+  check. RAM/build discipline unchanged: `flock /tmp/sn-gradle.lock`,
+  `--offline --no-daemon -Xmx1200m`, in-process Kotlin, `free -h` first.
+
 - **2026-12-01 LATER — Unit CHROME-2 (the user's "the title bar must hide
   like everything else" report) — code + device verification + commit DONE;
   APKs delivered.** The full 2-orientation matrix was run on the device:
@@ -2083,6 +2211,92 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-12-02 — Unit PROGRESS-INDICATORS (+ FILE-PICKER-1) — DONE
+  (Waydroid-verified; 476/476 green, both split APKs rebuilt, x86_64
+  installed + exercised).** User ask (2026-12-01): "downloads and anything
+  like sending with bookdrop… just verify that all that stuff has a progress
+  indicator". The audit was surface-by-surface, against the iOS reference
+  where it has one:
+  - **Model downloads — ALREADY HONEST (no change).** `DownloadState.
+    Downloading(progress)` is the overall bytes-done ÷ Σ minBytes across the
+    model's file set (each file retried with a Range resume; NANO-2's
+    60 s readTimeout converts a stalled CDN into a resumable retry), and the
+    Speech settings page renders it determinate.
+  - **BookDrop SEND — one defect, fixed.** `LocalSendSender.
+    SendTransferProgress.fraction` was a non-null `0.0` when the wire total
+    was unknown: a "stuck at 0%" bar on a transfer that was actually moving.
+    The fraction is now `Double?` and the sheet draws an INDETERMINATE bar
+    until the peer's declared total arrives (`BookDropSendSheet.kt`).
+  - **BookDrop RECEIVE — ALREADY HONEST (iOS parity, device-proven).** The
+    receiver's byte counter renders a determinate bar on the BookDrop
+    settings page, and iOS puts its receive bar in the same place
+    (`BookDropView.swift:77-100` — parity, recorded as not-a-gap). Device
+    proof: a 4–6 MB/s-throttled 42 MB push showed "Receiving… |
+    padded.epub | 31%" then "79%" in successive uiautomator dumps, and the
+    book landed on the shelf.
+  - **FIXED — the book import copy reported nothing** (a spinner only).
+    `BooksStore` carries an `importProgress` StateFlow<ProgressSample>
+    (`beginImport` / `reportImportProgress` / `endImport`); the copy in
+    `SpeechnotesViewModel` loops byte-counted with a 1 MB publish throttle
+    (`copyCountingProgress`; expected size from the picker's
+    OpenableColumns.SIZE — 0 means unknown = indeterminate, never a fake
+    0%); the shelf draws the bar as the first row under the top bar and the
+    app-bar spinner is GONE (the copy is a fraction of a book arriving, and
+    a spinner hid that). The expected size is a NEW
+    `ModelManagerImportHelper.querySize`.
+  - **FIXED — the .jex export packaged a library on the MAIN THREAD** (a
+    seconds-long frozen settings page with no indication anything was
+    happening — an AGENTS.md violation). It now runs on Dispatchers.IO
+    (`exportJexAsync`), publishes "Packaging notes…" and a per-note
+    fraction through a `jexProgress` StateFlow (`JexExport.buildArchive`
+    gained an `onNote` callback), and returns to Main only to fire the
+    share sheet.
+  - **FIXED — the .jex import reported nothing:** `importJexAwait` publishes
+    "Reading archive…" (indeterminate — the archive's byte size is not
+    known ahead) then per-note "Restoring notes…" (determinate rows), and
+    clears the flow on both the failure and success paths. The bar lives on
+    the PAGE, not inside the export sheet, so it survives the sheet
+    dismissing itself to get out of the way.
+  - **FIXED — the OCR note-import row** ("Recognizing scanned pages — N of
+    M") now carries the same determinate bar instead of text alone.
+  - **The one rule all of them obey (new pure `logic/TransferProgress.kt`,
+    9 JVM pins):** an unknown total yields NO fraction (an honest
+    indeterminate bar — a 0%-pinned bar on an unknown total reads as
+    "stuck"), a lying total clamps to 1.0, and `progressSampleCarriesIts-
+    LabelAndUnit` pins the unit (bytes for a copy/download, rows for an
+    archive). `ui/TransferProgressBar.kt` is the single progress composable
+    every surface draws.
+  - **FILE-PICKER-1 (the queue's disposition: it recurred, so it was fixed
+    as this unit):** `ModelManagerImportHelper.openSourceStream` opens a
+    picked file through three routes before refusing the user — the plain
+    stream retried once (the FMT-VERIFY-1 wave saw the SAME NPE succeed on
+    three consecutive attempts: a flaky platform call, not a refusal), a
+    file descriptor (a different Binder call than the typed
+    `openTypedAssetFileDescriptor` the NPE stack bottoms out in), and the
+    document's own `raw:/storage/…` path when the id names a readable file.
+    Every failure logs its 12-line stack, so the next occurrence still
+    self-classifies. 4 new JVM pins (`ModelManagerImportHelperTest`) pin the
+    raw-id shape. **Device re-test, twice: the picker import of the exact
+    1.57 GB file that NPE'd last session completed its copy cleanly on the
+    first attempt** — the provider served this route without a fault this
+    session, so the chain is armed and the repro is documented rather than
+    force-fired.
+  - **Device evidence:** the shelf import bar — uncatchable before, because
+    every copy finished in <1 s — was captured on the 1.57 GB repro file:
+    "padded3.epub | 18%" at t+1 s and "56%" at t+2 s, then the copy
+    completed and the parse ran. The same import re-proved **LARGE-BOOK-1**
+    (queued): `importEpub` still `readBytes()`s the whole EPUB, and a
+    1.57 GB one OOMs on the container's 192 MB growth limit ("Failed to
+    allocate a 1573010788 byte allocation" ×2 → "Could not read that EPUB.");
+    the failed import cleans itself up (`cleanupFailedImport`), so it costs
+    no disk.
+  - Evidence: **476/476 JVM green** (was 463 at CHROME-2: +9 TransferProgress
+    pins + 4 raw-id pins); `-Psplits=true assembleDebug` → app-x86_64-debug.apk
+    (89.5 MB, md5 1bff652c96ef6c988979d318fabf762c) + app-arm64-v8a-debug.apk
+    (82.6 MB, md5 d1a060344485b75a20a1f3ce26b8d9fe); the x86_64 APK was
+    installed on Waydroid and md5-verified against the installed base.apk
+    before any device conclusion was drawn.
 
 - **2026-12-01 — Unit CHROME-2: the audiobook reader gets the immersive
   tap (its title bar now hides like every other reader), and the

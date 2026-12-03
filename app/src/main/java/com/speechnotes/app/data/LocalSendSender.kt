@@ -2,6 +2,7 @@ package com.speechnotes.app.data
 
 import android.content.Context
 import com.speechnotes.app.logic.LocalSendDevice
+import com.speechnotes.app.logic.TransferProgress
 import com.speechnotes.app.logic.LocalSendFileMeta
 import com.speechnotes.app.logic.LocalSendPrepareResponse
 import com.speechnotes.app.logic.BookDropCore
@@ -70,8 +71,9 @@ data class SendTransferProgress(
     val bytesDone: Long,
     val bytesTotal: Long,
 ) {
-    val fraction: Double
-        get() = if (bytesTotal > 0) minOf(bytesDone.toDouble() / bytesTotal, 1.0) else 0.0
+    /** Null when the wire total is unknown — the bar is indeterminate then, not pinned at 0%. */
+    val fraction: Double?
+        get() = TransferProgress.fraction(bytesDone, bytesTotal)
 }
 
 /**

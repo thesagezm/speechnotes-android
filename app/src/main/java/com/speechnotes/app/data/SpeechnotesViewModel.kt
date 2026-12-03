@@ -150,16 +150,24 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
     private suspend fun importBookFile(file: java.io.File) {
         val ext = file.extension.lowercase()
         val name = file.name
-        val book = books.beginImport()
+        val book = books.beginImport(name)
         val target = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, ext)
         val moved = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 target.parentFile?.mkdirs()
-                if (!file.renameTo(target)) {
-                    file.copyTo(target, overwrite = true)
-                    file.delete()
+                if (file.renameTo(target)) {
+                    // Same filesystem: a rename moves the bytes instantly —
+                    // no copy, so no progress to report.
+                    target.length() > 0
+                } else {
+                    file.inputStream().use { input ->
+                        target.outputStream().use { out ->
+                            copyCountingProgress(input, out, file.length())
+                        }
+                    }
+                    runCatching { file.delete() }
+                    target.length() > 0
                 }
-                target.length() > 0
             }.getOrElse {
                 LogStore.error("BookImport: could not file ${file.name} — ${it::class.simpleName}: ${it.message}")
                 false
@@ -923,6 +931,37 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         }
     }
 
+    /**
+     * The copy of a picked/received file into the library, byte-counted so
+     * the shelf shows a real fraction while a multi-hundred-MB book lands.
+     * [expectedBytes] is the source's declared size (0 = unknown, which the
+     * progress rule renders as an honest indeterminate bar, never a fake 0%).
+     *
+     * Throttled to ~1 MB steps: a StateFlow conflates, but every publish
+     * wakes a collector, and 256 KB steps bought no visible smoothness.
+     */
+    private fun copyCountingProgress(
+        input: java.io.InputStream,
+        out: java.io.OutputStream,
+        expectedBytes: Long,
+    ) {
+        val buffer = ByteArray(256 * 1024)
+        var done = 0L
+        var reported = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            done += read
+            if (done < 0) done = 0L   // a >2 GB file must not wrap the count
+            if (done - reported >= PROGRESS_STEP_BYTES) {
+                reported = done
+                books.reportImportProgress(done, expectedBytes)
+            }
+        }
+        books.reportImportProgress(done, expectedBytes)
+    }
+
     fun importBook(uri: android.net.Uri) {
         // Resolve the real filename from the content resolver: a MEDIASTORE
         // content URI's last path segment is a bare id ("19"), not a name.
@@ -951,27 +990,37 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
             showToast("Unsupported file type: $name")
             return
         }
-        val book = books.beginImport()
+        val book = books.beginImport(name)
         val target = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, ext)
+        // The picker's own size column when it offers one: with it the copy
+        // reports a determinate fraction, without it the bar stays honestly
+        // indeterminate (never a fake 0%).
+        val expectedBytes = ModelManagerImportHelper.querySize(context, uri) ?: 0L
         // Copy + parse off the main thread: a 40 MB PDF or EPUB blocks the
         // UI for seconds otherwise (the "import then nothing" bug).
         appScope.launch {
             val copied = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching {
-                    val input = context.contentResolver.openInputStream(uri)
+                    // Every route to an import stream (retried plain open,
+                    // descriptor, raw: path) — the picker's open once NPE'd
+                    // platform-side and one call is not enough to refuse a
+                    // user over (FILE-PICKER-1).
+                    val input = ModelManagerImportHelper.openSourceStream(context, uri)
                     if (input == null) {
-                        LogStore.error("BookImport: openInputStream returned null for $uri")
+                        LogStore.error("BookImport: no stream route worked for $uri")
                         return@runCatching false
                     }
                     input.use { stream ->
-                        target.outputStream().use { out -> stream.copyTo(out) }
+                        target.outputStream().use { out -> copyCountingProgress(stream, out, expectedBytes) }
                     }
                     target.length() > 0
                 }.getOrElse {
                     // The stack, not just the class name: this path NPE'd on
                     // the Waydroid downloads provider's raw: URIs and the
                     // one-liner couldn't say whether the fault is ours or the
-                    // platform's (FMT-VERIFY-1 finding).
+                    // platform's (FMT-VERIFY-1 finding). The opener already
+                    // logged its own attempts; this catches a failure half
+                    // way through the COPY.
                     LogStore.error(
                         "BookImport: copy failed for $uri — ${it::class.simpleName}: ${it.message}\n" +
                             it.stackTraceToString().lineSequence().take(12).joinToString("\n"),
@@ -2082,6 +2131,46 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
      * targets. Ids the app exported are restored verbatim (dashes
      * reconstituted), so an export→import round-trip keeps its identity.
      */
+    // MARK: - Joplin .jex archive progress
+
+    /**
+     * The .jex archive being packaged (export), or unpacked (import). Null
+     * when nothing is. Measured in notes, not bytes: building the tar is
+     * per-note work, and the row fraction is what moves while it happens.
+     */
+    private val _jexProgress = MutableStateFlow<com.speechnotes.app.logic.ProgressSample?>(null)
+    val jexProgress: StateFlow<com.speechnotes.app.logic.ProgressSample?> = _jexProgress.asStateFlow()
+
+    /**
+     * Package and share a .jex archive OFF the main thread with a live row
+     * fraction. The old path called `models.exportJex` straight from the
+     * button's click handler: packaging a library of thousands of notes
+     * (plus every image) froze the settings page for seconds with no
+     * indication anything was happening — the main-thread-blocking rule and
+     * the progress-indicator ask in one defect.
+     */
+    fun exportJexAsync(
+        notes: List<Note>,
+        notebooks: List<Notebook>,
+        scopeSuffix: String = "",
+    ) {
+        appScope.launch {
+            val total = notes.count { it.deletedAt == null }.toLong()
+            _jexProgress.value = com.speechnotes.app.logic.ProgressSample(
+                "Packaging notes…", 0, total,
+            )
+            val file = withContext(Dispatchers.IO) {
+                models.exportJex(notes, notebooks, scopeSuffix) { done, count ->
+                    _jexProgress.value = com.speechnotes.app.logic.ProgressSample(
+                        "Packaging notes…", done.toLong(), count.toLong(),
+                    )
+                }
+            }
+            _jexProgress.value = null
+            if (file != null) models.share(file) else showToast("Export failed")
+        }
+    }
+
     fun importJex(uri: android.net.Uri) {
         appScope.launch { importJexAwait(uri) }
     }
@@ -2092,6 +2181,7 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
      * unpacked into the notes.
      */
     private suspend fun importJexAwait(uri: android.net.Uri) {
+        _jexProgress.value = com.speechnotes.app.logic.ProgressSample("Reading archive…", 0, 0)
         val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -2103,6 +2193,7 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
             }
         }
         if (result == null) {
+            _jexProgress.value = null
             showToast("Could not read that .jex file.")
             return
         }
@@ -2131,6 +2222,9 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         // markdown points at files that exist.
         var notesImported = 0
         var imagesImported = 0
+        _jexProgress.value = com.speechnotes.app.logic.ProgressSample(
+            "Restoring notes…", 0, result.notes.size.toLong(),
+        )
         result.notes.forEach { imported ->
             val restoredId = com.speechnotes.app.logic.JexImport.uuid(fromJoplinId = imported.id)
             val noteId = restoredId ?: java.util.UUID.randomUUID().toString()
@@ -2160,8 +2254,12 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
                 )
             }
             notesImported++
+            _jexProgress.value = com.speechnotes.app.logic.ProgressSample(
+                "Restoring notes…", notesImported.toLong(), result.notes.size.toLong(),
+            )
         }
         notes.flushNow()
+        _jexProgress.value = null
         val parts = mutableListOf<String>()
         parts.add("$notesImported notes")
         if (notebooksAdded > 0) parts.add("$notebooksAdded notebooks")
@@ -2194,6 +2292,9 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
     }
 
     companion object {
+        /** Import copy progress publishes roughly every this many bytes. */
+        private const val PROGRESS_STEP_BYTES = 1L shl 20
+
         val Factory: androidx.lifecycle.ViewModelProvider.Factory = object : androidx.lifecycle.ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : androidx.lifecycle.ViewModel> create(
@@ -2333,4 +2434,85 @@ object ModelManagerImportHelper {
                 if (cursor.moveToFirst() && index >= 0) cursor.getString(index) else null
             }
         }.getOrNull()
+
+    /**
+     * The uri's declared byte size, or 0 when the provider will not say (a
+     * MediaStore cursor without SIZE, or a provider that only knows the
+     * name). 0 is the honest "unknown": [com.speechnotes.app.logic.TransferProgress.fraction]
+     * turns it into an indeterminate bar, never a fake percentage.
+     */
+    fun querySize(context: Context, uri: android.net.Uri): Long? =
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                if (cursor.moveToFirst() && index >= 0 && !cursor.isNull(index)) cursor.getLong(index) else null
+            }
+        }.getOrNull()?.takeIf { it > 0L }
+
+    /**
+     * The file path a documents provider hides inside its document id, or
+     * null when the id is not a raw: one. Pure over the DECODED id
+     * (`raw:/storage/emulated/0/Download/book.epub` → the file's path) so
+     * the shape is pinned without a device (FILE-PICKER-1).
+     */
+    fun rawDocumentPath(decodedDocumentId: String): String? {
+        if (!decodedDocumentId.startsWith("raw:")) return null
+        val path = decodedDocumentId.substring(4)
+        return path.takeIf { it.startsWith("/") && it.length > 1 }
+    }
+
+    /**
+     * A picked/received file, opened as a stream or not at all — every route
+     * tried before the user is told "Could not read that file" (FILE-PICKER-1).
+     *
+     * Why more than one route: the FMT-VERIFY-1 wave hit an intermittent
+     * `NullPointerException` inside `ContentResolver.openInputStream` whose
+     * stack is entirely the platform's (Parcel.readException → DatabaseUtils
+     * → ContentProviderProxy.openTypedAssetFileDescriptor). Three
+     * consecutive attempts on the same document once succeeded, so it is not
+     * a deterministic refusal — but it is also not fixable from here, and
+     * refusing the user over a flaky platform call is not acceptable either.
+     * 1) the plain stream, retried once (the common case closes itself),
+     * 2) a file descriptor — a different Binder call than the typed one
+     * openInputStream makes internally,
+     * 3) the raw: path, when the document id names a real file and this uid
+     * may read it. Each failure is logged with its stack, so the next
+     * occurrence self-classifies instead of being speculative.
+     */
+    fun openSourceStream(context: Context, uri: android.net.Uri): java.io.InputStream? {
+        repeat(2) { attempt ->
+            val attempt1 = runCatching { context.contentResolver.openInputStream(uri) }
+            val stream = attempt1.getOrNull()
+            if (stream != null) {
+                if (attempt > 0) LogStore.info("BookImport: openInputStream retry #$attempt succeeded for $uri")
+                return stream
+            }
+            val failure = attempt1.exceptionOrNull()
+            LogStore.error(
+                "BookImport: openInputStream attempt #$attempt failed for $uri — " +
+                    (failure?.let {
+                        "${it::class.simpleName}: ${it.message}\n" +
+                            it.stackTraceToString().lineSequence().take(12).joinToString("\n")
+                    } ?: "returned null"),
+            )
+        }
+        val descriptor = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+        if (descriptor != null) {
+            return object : java.io.FilterInputStream(java.io.FileInputStream(descriptor.fileDescriptor)) {
+                override fun close() {
+                    super.close()
+                    runCatching { descriptor.close() }
+                }
+            }
+        }
+        val rawPath = runCatching {
+            rawDocumentPath(android.net.Uri.decode(uri.lastPathSegment.orEmpty()))
+        }.getOrNull()
+        if (rawPath != null) {
+            val file = java.io.File(rawPath)
+            if (file.isFile && file.canRead()) return file.inputStream()
+            LogStore.error("BookImport: raw path fallback unavailable for $uri (path=$rawPath)")
+        }
+        return null
+    }
 }

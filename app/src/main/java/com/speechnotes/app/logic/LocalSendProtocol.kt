@@ -79,7 +79,7 @@ data class IncomingTransfer(
     val total: Long,
 ) {
     val fraction: Double?
-        get() = if (total > 0) minOf(received.toDouble() / total, 1.0) else null
+        get() = TransferProgress.fraction(received, total)
 }
 
 /**

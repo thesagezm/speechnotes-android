@@ -165,8 +165,17 @@ object JexExport {
      * Builds the .jex payload. Notes referencing notebook ids not in
      * [notebooks] are dropped (a dangling parent_id makes Joplin's importer
      * complain).
+     *
+     * [onNote] is called after every note rides into the archive, with the
+     * count packaged so far and the total — a row-progress signal the
+     * backup sheet turns into a determinate bar (packaging a library of
+     * thousands of notes is seconds of silence otherwise).
      */
-    fun buildArchive(notes: List<NotePayload>, notebooks: List<NotebookPayload>): ByteArray {
+    fun buildArchive(
+        notes: List<NotePayload>,
+        notebooks: List<NotebookPayload>,
+        onNote: ((done: Int, total: Int) -> Unit)? = null,
+    ): ByteArray {
         val tar = TarWriter()
         val notebookIds = notebooks.map { it.id }.toSet()
         for (nb in notebooks) {
@@ -174,6 +183,7 @@ object JexExport {
             tar.append(entry.first, entry.second)
         }
         val emittedResources = HashSet<String>()
+        var packaged = 0
         for (note in notes) {
             if (note.notebookId != null && note.notebookId !in notebookIds) continue
             val entry = noteEntry(note)
@@ -184,6 +194,8 @@ object JexExport {
                 tar.append(meta.first, meta.second)
                 tar.append("resources/${image.id}.${image.fileExtension}", image.data)
             }
+            packaged++
+            onNote?.invoke(packaged, notes.size)
         }
         return tar.finish()
     }
