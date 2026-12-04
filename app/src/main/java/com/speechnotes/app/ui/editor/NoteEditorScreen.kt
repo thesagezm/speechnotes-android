@@ -118,6 +118,7 @@ import com.speechnotes.app.model.Note
 import com.speechnotes.app.speech.SpeechState
 import com.speechnotes.app.ui.markdown.MarkdownStyledText
 import com.speechnotes.app.ui.readalong.ReadAlongScreen
+import com.speechnotes.app.ui.books.copySelectionToClipboard
 import com.speechnotes.app.ui.voice.VoicePickerSheet
 import java.io.File
 
@@ -953,6 +954,7 @@ fun NoteEditorScreen(
                 )
             } else {
                 EditorBody(
+                    vm = vm,
                     draft = draft,
                     onDraftChange = { newValue ->
                         draft = newValue
@@ -964,6 +966,9 @@ fun NoteEditorScreen(
                         selectionUTF16 = newValue.selection.start..newValue.selection.end
                     },
                     onSlashRequest = { showSlashMenu = !showSlashMenu },
+                    speechTextProvider = { computeSpeechText(draft.text, rendersForSpeech) },
+                    noteId = note?.id,
+                    noteTitle = note?.title,
                 )
             }
             }
@@ -1168,9 +1173,13 @@ private fun ShareOption(label: String, onClick: () -> Unit) {
 
 @Composable
 private fun EditorBody(
+    vm: SpeechnotesViewModel,
     draft: TextFieldValue,
     onDraftChange: (TextFieldValue) -> Unit,
     onSlashRequest: () -> Unit,
+    speechTextProvider: () -> String,
+    noteId: String?,
+    noteTitle: String?,
 ) {
     val caret = draft.selection.start.coerceIn(0, draft.text.length)
     val trigger = remember(draft.text, caret) { MarkdownSlashMenu.detect(draft.text, caret) }
@@ -1195,16 +1204,107 @@ private fun EditorBody(
             }
             HorizontalDivider()
         }
-        SelectionContainer {
-            OutlinedTextField(
-                value = draft,
-                onValueChange = onDraftChange,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp),
-                textStyle = MaterialTheme.typography.bodyLarge,
-                placeholder = { Text("Start writing, or type / for formatting") },
+        // NO SelectionContainer here. An editable TextField already owns
+        // its own selection AND its own text toolbar (Copy / Cut / Paste /
+        // Select all / long-press handles). Wrapping it in a
+        // SelectionContainer put TWO selection systems on the same field:
+        // the container's long-press gesture claims the selection first, so
+        // the field's toolbar NEVER appears — the user's "the paste option
+        // wasn't working" (2026-12-03) — and its SimpleLayout measures the
+        // field with constraints that are not the field's own, which is why
+        // the caret landed far from the point that was tapped and starting
+        // to type felt like a fight. Device-proven both ways: long-pressing
+        // the text raised no toolbar and no handles, and a tap on the first
+        // paragraph put the blinking caret on the second.
+        //
+        // "Speak from here" therefore does NOT belong in a custom
+        // selection menu either: it is the caret/selection-aware action,
+        // and it lives in the top app bar's overflow (Play from caret)
+        // plus the Speak button's long-press — both of which read the same
+        // draft selection this field already reports. All the surfaces
+        // that want a real custom long-press menu (the EPUB/DOC reader
+        // pages, the note rows) have their own and are unaffected.
+        // A live selection gives the reading affordance the books have
+        // (ReaderSelectionBar's "Read from here", 2026-11-28): the user
+        // asked for speak-from-here in the note's OWN long-press/selection
+        // menu, not only in EPUB (2026-12-03). The editable field's
+        // platform toolbar can't be extended from the public SDK, so the
+        // action rides the app's own bar while the selection is live —
+        // one row, above the field and above the keyboard, showing exactly
+        // what will be read.
+        val hasSelection = draft.selection.collapsed.not()
+        if (hasSelection) {
+            NoteSelectionBar(
+                draft = draft,
+                onSpeakFromHere = {
+                    val start = draft.selection.start.coerceIn(0, draft.text.length)
+                    vm.player.playFrom(
+                        speechTextProvider(),
+                        start,
+                        noteId = noteId,
+                        noteTitle = noteTitle,
+                    )
+                },
+                onCopy = { copySelectionToClipboard(vm.context, draft.text.substring(draft.selection.start, draft.selection.end)) },
             )
+        }
+        OutlinedTextField(
+            value = draft,
+            onValueChange = onDraftChange,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            textStyle = MaterialTheme.typography.bodyLarge,
+            placeholder = { Text("Start writing, or type / for formatting") },
+        )
+    }
+}
+
+/**
+ * The note editor's own selection action bar — the note side of the
+ * readers' `ReaderSelectionBar` ("Read from here", SELECTION-READFROM),
+ * raised while a non-collapsed selection is live in the draft field.
+ * Mirrors the books rather than inventing a new interaction: one row that
+ * shows the passage and speaks from its start.
+ */
+@Composable
+private fun NoteSelectionBar(
+    draft: TextFieldValue,
+    onSpeakFromHere: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val selected = remember(draft.text, draft.selection) {
+        draft.text.substring(
+            draft.selection.start.coerceIn(0, draft.text.length),
+            draft.selection.end.coerceIn(0, draft.text.length),
+        )
+    }
+    if (selected.isBlank()) return
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(8.dp),
+        shadowElevation = 2.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(
+                text = selected.replace(Regex("\\s+"), " ").trim(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(onClick = onSpeakFromHere) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Speak from here", Modifier.padding(start = 6.dp))
+                }
+                TextButton(onClick = onCopy) { Text("Copy") }
+            }
         }
     }
 }

@@ -81,6 +81,45 @@ Handover ("HARRY1 CLOSE-OUT").
 
 ## User Feedback Pending
 
+0. **2026-12-03/04 — the note's left-click/paste/caret conflicts and
+   Speak-from-here everywhere (user, jumps the queue): CODE COMPLETE +
+   DEVICE-VERIFIED 2026-12-04.** Verbatim: *"make sure the akward and
+   dificult left clicking is handled for the options menu... also when i
+   start editing a note the past option wasnt working make sure they are
+   handled... and actually clicking a point in a nnote for me to start
+   typing is super dificult tyhere is usually some conflict with the
+   options menu(left click) or the speak from here option... they make it
+   really hard to start typing fix these conflcts aswell... for speak from
+   here it should be an added option to the left click(long press//text
+   selection) menu in all books and notes not just epub"*. Four findings,
+   all root-caused on the DEVICE (see Completed Units):
+   (a) **PASTE WAS DEAD**: the edit field sat inside a `SelectionContainer`,
+     so the container's long-press gesture claimed the selection before the
+     field's own toolbar could appear — long-pressing the note text raised
+     no Paste and no handles at all (device-proven). Removed: an editable
+     `TextField` already owns its own selection AND its own text toolbar, and
+     wrapping it in a container put two selection systems on one field.
+   (b) **THE CARET LANDED IN THE WRONG PLACE**: the same container's
+     `SimpleLayout` measured the field with the container's constraints
+     rather than the field's own, so a tap on the first paragraph put the
+     blinking caret on the second (device-proven). Same fix — now the caret
+     lands exactly where the tap lands and the keyboard raises.
+   (c) **THE NOTE ROWS WERE A MIS-TAP FIELD**: every row's right edge
+     carried four `IconButton`s (Pin/Favorite/Delete/Share) with Delete
+     exactly where a tap aimed at the row body lands. Not theoretical —
+     this session a tap meant to start a note playing DELETED it instead
+     (recovered intact from Recently Deleted; the count returned to 5).
+     The four buttons are gone; every one of those actions already existed
+     in the row's long-press menu, which also holds the ones the strip
+     could never show (Read from here, Send with BookDrop, Rename, Move to
+     notebook), so the row lost its mis-tap surface and kept every
+     capability.
+   (d) **SPEAK-FROM-HERE**: the EPUB and DOC readers already carry it
+     (`ReaderSelectionBar`); the PDF reader's pages are images with no text
+     layer, so it has "Listen from this page" — the same affordance. The
+     gap was the NOTE EDITOR, which had no selection-level entry at all;
+     it now has the app's own `NoteSelectionBar` (the same row the readers
+     use) showing the selected passage with Speak-from-here + Copy.
 0. **2026-12-03 — ACUTE: the markdown preview collapses its text + the
    floating bubble vanishes on navigation (user, jumps the queue):
    CODE COMPLETE + DEVICE-VERIFIED 2026-12-03, awaiting commit.** The
@@ -442,6 +481,47 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
+- **NOTE-INTERACTION (left-click / paste / caret / Speak-from-here):
+  CODE COMPLETE + DEVICE-VERIFIED (2026-12-04) — 2 files (+126/-28).**
+  The user's four note-interaction findings, each root-caused on the
+  device before any code moved:
+  - **PASTE WAS BROKEN — ROOT CAUSE: TWO SELECTION SYSTEMS ON ONE FIELD.**
+    `EditorBody` wrapped its editable `OutlinedTextField` in a
+    `SelectionContainer`. That container registers its own long-press
+    selection gesture, which claimed the gesture before the field's own
+    text toolbar could appear. Device proof: long-pressing the note text
+    raised NO toolbar, NO handles, NO Paste — the field was fully
+    unselectable from a long press. Removed the wrapper: an editable
+    `TextField` already owns its selection and its own Copy/Cut/Paste/
+    Select-all toolbar; the outer container was pure harm.
+  - **THE CARET LANDED FAR FROM THE TAP — SAME ROOT CAUSE.** The same
+    `SimpleLayout` (the one behind the PREVIEW-COLLAPSE bug) measured the
+    field with the CONTAINER's constraints rather than the field's own, so
+    the field's own hit-testing did not map 1:1 to the glyphs. Device
+    proof: a tap on the first paragraph put the blinking caret on the
+    SECOND. After the fix the caret lands exactly under the finger.
+  - **THE NOTE ROWS WERE A MIS-TAP FIELD.** Every row ended in four
+    `IconButton`s — Pin, Favorite, Delete, Share — and Delete sat exactly
+    where a tap aimed at the row's body (or its Speak action) lands.
+    Recorded rather than assumed: this session a tap meant to PLAY a note
+    DELETED it (recovered intact from Recently Deleted; All notes · 5).
+    The user reports the same class of collision in the editor. The four
+    buttons are gone; the row's long-press menu already carried every one
+    of them plus Read from here / Send with BookDrop / Rename / Move to
+    notebook, so nothing was lost and the mis-tap surface is gone.
+  - **SPEAK-FROM-HERE IS NOW IN THE NOTE EDITOR'S SELECTION CONTEXT.**
+    EPUB + DOC already had `ReaderSelectionBar` (SELECTION-READFROM) and
+    the PDF reader's pages are images with no text layer, so it has
+    "Listen from this page" — the same affordance. The note editor had NO
+    selection-level entry. It now has the app's own bar (the readers' row,
+    reused): the selected passage, then Speak-from-here + Copy.
+  - **Device verification (x86_64 APK; installed base.apk md5 = the build's
+    `39ff6f44…`, checked before drawing conclusions):** a tap in the edit
+    field places the caret on the tapped line and raises the keyboard; a
+    long-press now raises the platform's Paste / Select All; the app's own
+    Speak-from-here bar appears with the selection; the notes list renders
+    clean rows with no inline action buttons (All notes · 5).
+  - 476/476 JVM green; both split APKs rebuilt.
 - **PREVIEW-COLLAPSE + BUBBLE-PERSIST: CODE COMPLETE + DEVICE-VERIFIED
   (2026-12-03) — 3 files (+162/-123), awaiting commit.** The user's two
   acute reports (above), both root-caused on the DEVICE rather than by
@@ -1829,6 +1909,38 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Session Handover
 
+- **2026-12-04 HANDOVER #10 — the note-interaction unit DONE (committed
+  below/next); NOTE: the Waydroid session STOPPED once mid-session (after
+  ~7 h idle) and `waydroid session stop` + `session start` + `adb connect
+  192.168.240.112:5555` recovered it — a foreground `waydroid session
+  start` plus `sleep` hits the shell's long-command cutoff, so start it
+  with run_in_background and poll `waydroid status`.** The user's four
+  note findings are fixed and device-verified (detail under In Flight /
+  Completed Units). The three real defects: (1) the editable note field
+  was wrapped in a `SelectionContainer`, which put two selection systems on
+  one field — the container's long-press claimed the gesture (no Paste, no
+  handles on long-press) and its SimpleLayout mis-measured the field so the
+  caret landed far from the tap; (2) the note rows carried four inline
+  `IconButton`s with Delete exactly where a body tap lands — a mis-aimed
+  tap DELETED a note this session (recovered from Recently Deleted, count
+  back to 5), and the user reports the same collision class; (3) the note
+  editor had no selection-level "Speak from here" while the EPUB/DOC
+  readers did (and PDF, whose pages are images, has "Listen from this
+  page"). One architecture note worth carrying: **a `SelectionContainer`
+  must wrap ONE child and must never wrap an editable `TextField`** — its
+  SimpleLayout is built for a single selectable text, which is both the
+  PREVIEW-COLLAPSE root cause and this unit's paste/caret root cause.
+  Device state at handover: Waydroid RUNNING (IP from `waydroid status`),
+  adb connected, x86_64 APK of the pending commit installed and
+  md5-verified, user_rotation 0 (landscape), notes list on screen with
+  5 notes. **My own mistake, recorded:** several adb taps were issued with
+  x=2411 on a 1920-wide screen (off-screen, no-ops) while I was trying to
+  read a bounds string — read the bounds, compute the centre, then tap.
+  **Another agent has taken the rapid-OCR + read-along-in-books ask**, so
+  that surface is NOT mine.
+  Next unit: **LINUX-TOC-PORT** → **LARGE-BOOK-1** → FMT-4 → FMT-3-RUST-1
+  → A6's manual long-press-copy check.
+
 - **2026-12-03 HANDOVER #9 — Unit PREVIEW-COLLAPSE + BUBBLE-PERSIST
   (code + device verification DONE; commit + push + APK delivery are the
   next step).** The user's two acute reports are fixed and the tree was
@@ -2339,6 +2451,20 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Completed Units
 
+- **2026-12-04 — NOTE-INTERACTION: the editor's paste is alive, the caret
+  lands where you tap, the note rows stopped eating taps (the user's four
+  findings, one unit, device-verified, +126/-28 in 2 files).** See In
+  Flight. Summary: an editable `TextField` wrapped in a `SelectionContainer`
+  gives the field two selection systems — the container's long-press claims
+  the gesture so the field's own Paste/Select-all toolbar never appears,
+  and its SimpleLayout measures the field with the container's constraints
+  so the caret lands far from the tap. The wrapper is gone; the field's own
+  selection and toolbar work again (device-proven: long-press raises
+  Paste/Select All; a tap puts the caret on the tapped line). The note
+  rows' four inline action buttons — one of which deleted a note on a
+  mis-aimed tap this session — are gone, with every action preserved in the
+  row's long-press menu. The note editor now carries the readers'
+  "Speak from here" on a live selection. 476/476 green.
 - **2026-12-03 — PREVIEW-COLLAPSE + BUBBLE-PERSIST (the user's two acute
   reports, one unit, device-verified, +162/-123 in 3 files).** See In
   Flight / Session Handover #9 for the root cause and the per-surface

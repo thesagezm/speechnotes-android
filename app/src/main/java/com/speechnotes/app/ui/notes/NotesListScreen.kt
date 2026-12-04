@@ -611,25 +611,23 @@ private fun NoteCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onPin) {
-                    Icon(
-                        if (note.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                        contentDescription = if (note.isPinned) "Unpin" else "Pin",
-                    )
-                }
-                IconButton(onClick = onFavorite) {
-                    Icon(
-                        if (note.isFavorite) Icons.Filled.Star else Icons.Outlined.Star,
-                        contentDescription = if (note.isFavorite) "Unfavorite" else "Favorite",
-                    )
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete")
-                }
-                IconButton(onClick = onShare) {
-                    Icon(Icons.Default.Share, contentDescription = "Share")
-                }
+                // No inline action buttons here (2026-12-03). The row's
+                // right edge was four IconButtons — Pin, Favorite, Delete,
+                // Share — and Delete sat exactly where a tap aimed at the
+                // row's body (or its Speak action) lands. This is not
+                // theoretical: a tap intended to start the note playing
+                // binned the note instead, twice in one session, and the
+                // user reports the same class of collision in the editor
+                // ("clicking a point in a note to start typing is super
+                // difficult, there is usually some conflict with the options
+                // menu"). Every one of those four actions already exists in
+                // this row's long-press menu below — which also holds the
+                // ones the inline strip could never show (Read from here,
+                // Send with BookDrop, Rename, Move to notebook) — so the row
+                // keeps every capability and loses its mis-tap surface. The
+                // pinned/favorite state still shows as the small status
+                // icons above, so the row still reads its own state at a
+                // glance without being touchable at a wrong coordinate.
             }
         }
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
