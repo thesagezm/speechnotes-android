@@ -1,6 +1,9 @@
 package com.speechnotes.app.logic
 
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.ZipException
@@ -8,31 +11,165 @@ import java.util.zip.ZipException
 /**
  * Minimal read-only ZIP reader for EPUB containers. Ported from
  * ZipReader.swift (speechnotes-ios): walks the central directory once and
- * serves entries by name with cached data.
+ * serves entries by name.
+ *
+ * LARGE-BOOK-1: THE ARCHIVE IS NEVER WHOLE IN MEMORY. The reader used to
+ * take the entire file as a `ByteArray` and hold every entry's DECOMPRESSED
+ * bytes in a map, so a 419 MB EPUB heap-allocated its whole body twice
+ * (the raw bytes, then the inflated entries) on a 192 MB-growth-limit heap
+ * and the import died with "Failed to allocate a 419577192 byte
+ * allocation" — the shelf said "Could not read that EPUB" and the user's
+ * BookDrop history ("accepts small files but not large files") is exactly
+ * this family.
+ *
+ * Now the central directory is the only thing held in memory (one record
+ * per entry), and a payload is read and inflated ONLY when a caller asks
+ * for that entry. `open(file)` reads straight off the disk through a
+ * `RandomAccessFile`, so importing a 419 MB EPUB costs the central
+ * directory plus the handful of small entries the parser actually reads
+ * (container.xml, the OPF, the NCX/nav, the cover).
+ *
+ * `parse(data)` still exists and still serves a whole byte array — the doc
+ * converters (DocumentParsers, DocumentSlides, BookHtmlParser,
+ * ServedBookDoc) are handed bytes they have already read, and their
+ * archives are small by construction.
  */
-class ZipReader private constructor(private val entries: Map<String, ByteArray>) {
+class ZipReader private constructor(
+    private val source: Source,
+    private val entries: Map<String, Entry>,
+) : Closeable {
+
+    /**
+     * One central-directory record, resolved down to where its payload
+     * starts. Sizes are Long because a ZIP64 entry can exceed Int.
+     */
+    private data class Entry(
+        val method: Int,
+        val compressedSize: Long,
+        val uncompressedSize: Long,
+        val dataOffset: Long,
+    )
+
+    /** A random-access byte source: a byte array, or a file on disk. */
+    private interface Source : Closeable {
+        val size: Long
+
+        /** [length] bytes at [offset], or null when the range is not there. */
+        fun read(offset: Long, length: Int): ByteArray?
+
+        override fun close() {}
+    }
+
+    /** A byte array already in memory. */
+    private class ByteArraySource(private val data: ByteArray) : Source {
+        override val size: Long get() = data.size.toLong()
+        var bytesRead: Long = 0
+
+        override fun read(offset: Long, length: Int): ByteArray? {
+            if (offset < 0 || length < 0 || offset + length > data.size) return null
+            bytesRead += length
+            return data.copyOfRange(offset.toInt(), (offset + length).toInt())
+        }
+    }
+
+    /**
+     * A file on disk. The reader seeks to the entry's payload and reads
+     * only that range — the archive is never loaded whole.
+     */
+    private class FileSource(private val raf: RandomAccessFile) : Source {
+        override val size: Long get() = raf.length()
+        var bytesRead: Long = 0
+
+        @Synchronized
+        override fun read(offset: Long, length: Int): ByteArray? {
+            if (offset < 0 || length < 0 || offset + length > raf.length()) return null
+            val buf = ByteArray(length)
+            raf.seek(offset)
+            var got = 0
+            while (got < length) {
+                val n = raf.read(buf, got, length - got)
+                if (n <= 0) return null
+                got += n
+            }
+            bytesRead += length
+            return buf
+        }
+
+        override fun close() {
+            runCatching { raf.close() }
+        }
+    }
 
     companion object {
         /**
          * Parses [data] as a ZIP. Returns null when the data is not a
          * readable ZIP (missing/partial central directory, corrupt entry).
          */
-        fun parse(data: ByteArray): ZipReader? {
-            if (data.size < 22) return null
+        fun parse(data: ByteArray): ZipReader? = open(ByteArraySource(data))
+
+        /**
+         * Opens [file] as a ZIP WITHOUT reading it into memory: the central
+         * directory is walked off the disk and each entry's payload is read
+         * only when a caller asks for it.
+         *
+         * Returns null when the file is not a readable ZIP. The caller owns
+         * the result and should close it (it holds an open file handle).
+         */
+        fun open(file: File): ZipReader? {
+            if (!file.isFile) return null
+            val raf = try {
+                RandomAccessFile(file, "r")
+            } catch (e: Exception) {
+                return null
+            }
+            val source = FileSource(raf)
+            return try {
+                open(source)
+            } catch (e: Exception) {
+                source.close()
+                null
+            }
+        }
+
+        /** The shared parse: walk the central directory of [source]. */
+        private fun open(source: Source): ZipReader? {
+            val directory = readDirectory(source)
+            if (directory.isNullOrEmpty()) {
+                source.close()
+                return null
+            }
+            return ZipReader(source, directory)
+        }
+
+        /**
+         * Walks the central directory and returns one record per member.
+         *
+         * The old reader walked a byte array that held the WHOLE archive.
+         * Now only the directory itself is touched: the end-of-central-
+         * directory record is found by scanning the file's tail, and each
+         * member's fixed record is read one at a time.
+         */
+        private fun readDirectory(source: Source): Map<String, Entry>? {
+            val size = source.size
+            if (size < 22) return null
+
             val eocdSignature = byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 0x05, 0x06)
+            // The EOCD sits at the very end, after a comment of up to 64 KB.
+            val tailLength = minOf(size, 22 + 65535L).toInt()
+            val tailOffset = size - tailLength
+            val tail = source.read(tailOffset, tailLength) ?: return null
             var eocd = -1
-            val searchStart = maxOf(0, data.size - (22 + 65535))
-            for (i in data.size - 22 downTo searchStart) {
-                if (data[i] == eocdSignature[0] &&
-                    data[i + 1] == eocdSignature[1] &&
-                    data[i + 2] == eocdSignature[2] &&
-                    data[i + 3] == eocdSignature[3]
+            for (i in tail.size - 22 downTo 0) {
+                if (tail[i] == eocdSignature[0] &&
+                    tail[i + 1] == eocdSignature[1] &&
+                    tail[i + 2] == eocdSignature[2] &&
+                    tail[i + 3] == eocdSignature[3]
                 ) { eocd = i; break }
             }
-            if (eocd < 0 || eocd + 22 > data.size) return null
+            if (eocd < 0) return null
+            val eocdAbsolute = tailOffset + eocd
 
-            val bb = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-            bb.position(eocd)
+            val bb = ByteBuffer.wrap(tail, eocd, 22).order(ByteOrder.LITTLE_ENDIAN)
             // APPNOTE 4.3.16, in order: signature(4) disk(2) cdDisk(2)
             // thisDiskEntries(2) totalEntries(2) cdSize(4) cdOffset(4)
             // commentLen(2). Both entry counts are TWO bytes.
@@ -40,35 +177,43 @@ class ZipReader private constructor(private val entries: Map<String, ByteArray>)
             bb.short   // disk number
             bb.short   // disk with CD
             bb.short   // entries on this disk
-            val totalEntries = bb.short.toInt() and 0xFFFF
-            bb.int     // CD size
-            var cdOffset = bb.int
+            var totalEntries = bb.short.toInt() and 0xFFFF
+            var cdSize = bb.int.toLong() and 0xFFFFFFFFL
+            var cdOffset = bb.int.toLong() and 0xFFFFFFFFL
             bb.short   // comment length
 
             // A ZIP64 archive stores the real CD offset/size in the ZIP64 EOCD
             // record. EPUBs past 4 GB (and a few mislabelled smaller ones) hit
             // this; without it cdOffset is 0xFFFFFFFF and the walk finds
             // nothing. The ZIP64 EOCD locator sits 20 bytes before the EOCD.
-            if (cdOffset == -1 || cdOffset < 0 || cdOffset >= data.size) {
-                val locator = eocd - 20
-                if (locator >= 0 &&
-                    data[locator].toInt() == 0x50 && data[locator + 1].toInt() == 0x4B &&
-                    data[locator + 2].toInt() == 0x06 && data[locator + 3].toInt() == 0x07
-                ) {
-                    val zip64 = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-                        .getLong(locator + 8).toInt()
-                    if (zip64 >= 0 && zip64 + 56 <= data.size &&
-                        data[zip64].toInt() == 0x50 && data[zip64 + 1].toInt() == 0x4B &&
-                        data[zip64 + 2].toInt() == 0x06 && data[zip64 + 3].toInt() == 0x06
+            if (cdOffset == 0xFFFFFFFFL || cdOffset < 0 || cdOffset >= size ||
+                totalEntries == 0xFFFF || cdSize == 0xFFFFFFFFL
+            ) {
+                val locator = eocdAbsolute - 20
+                if (locator >= 0) {
+                    val locatorBytes = source.read(locator, 20)
+                    if (locatorBytes != null &&
+                        locatorBytes[0].toInt() == 0x50 && locatorBytes[1].toInt() == 0x4B &&
+                        locatorBytes[2].toInt() == 0x06 && locatorBytes[3].toInt() == 0x07
                     ) {
-                        cdOffset = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
-                            .getLong(zip64 + 48).toInt()
+                        val zip64Offset = u64(locatorBytes, 8)
+                        if (zip64Offset >= 0 && zip64Offset + 56 <= size) {
+                            val zip64 = source.read(zip64Offset, 56)
+                            if (zip64 != null &&
+                                zip64[0].toInt() == 0x50 && zip64[1].toInt() == 0x4B &&
+                                zip64[2].toInt() == 0x06 && zip64[3].toInt() == 0x06
+                            ) {
+                                if (totalEntries == 0xFFFF) totalEntries = u64(zip64, 32).toInt()
+                                if (cdSize == 0xFFFFFFFFL) cdSize = u64(zip64, 40)
+                                cdOffset = u64(zip64, 48)
+                            }
+                        }
                     }
                 }
             }
-            if (cdOffset < 0 || cdOffset >= data.size) return null
+            if (cdOffset < 0 || cdOffset >= size) return null
 
-            val map = HashMap<String, ByteArray>(maxOf(1, totalEntries))
+            val map = HashMap<String, Entry>(maxOf(1, totalEntries))
             var cursor = cdOffset
             for (i in 0 until totalEntries) {
                 // Read the header with explicit field offsets rather than a
@@ -81,31 +226,25 @@ class ZipReader private constructor(private val entries: Map<String, ByteArray>)
                 //
                 // One bad record must not void the rest either: resync on the
                 // next central header instead of aborting.
-                if (cursor + 46 > data.size) break
-                fun cdInt(at: Int): Long =
-                    (data[at].toLong() and 0xFF) or
-                        ((data[at + 1].toLong() and 0xFF) shl 8) or
-                        ((data[at + 2].toLong() and 0xFF) shl 16) or
-                        ((data[at + 3].toLong() and 0xFF) shl 24)
-                fun cdShort(at: Int): Int =
-                    (data[at].toInt() and 0xFF) or ((data[at + 1].toInt() and 0xFF) shl 8)
-                if (data[cursor].toInt() != 0x50 || data[cursor + 1].toInt() != 0x4B ||
-                    data[cursor + 2].toInt() != 0x01 || data[cursor + 3].toInt() != 0x02
+                val header = source.read(cursor, 46)
+                if (header == null) break
+                if (header[0].toInt() != 0x50 || header[1].toInt() != 0x4B ||
+                    header[2].toInt() != 0x01 || header[3].toInt() != 0x02
                 ) {
-                    val next = nextCentralHeader(data, cursor + 1)
+                    val next = nextCentralHeader(source, cursor + 1)
                     if (next < 0) break
                     cursor = next
                     continue
                 }
-                val method = cdShort(cursor + 10)
-                val compressedSize = cdInt(cursor + 20).toInt()
-                val uncompressedSize = cdInt(cursor + 24).toInt()
-                val nameLen = cdShort(cursor + 28)
-                val extraLen = cdShort(cursor + 30)
-                val commentLen = cdShort(cursor + 32)
-                val localOffset = cdInt(cursor + 42).toInt()
-                val nameBytes = ByteArray(nameLen)
-                System.arraycopy(data, cursor + 46, nameBytes, 0, nameLen)
+                val method = u16(header, 10)
+                val compressedSize = u32(header, 20)
+                val uncompressedSize = u32(header, 24)
+                val nameLen = u16(header, 28)
+                val extraLen = u16(header, 30)
+                val commentLen = u16(header, 32)
+                val localOffset = u32(header, 42)
+                val nameBytes = source.read(cursor + 46, nameLen)
+                if (nameBytes == null) break
                 val name = String(nameBytes, Charsets.UTF_8)
                 cursor += 46 + nameLen + extraLen + commentLen
 
@@ -117,66 +256,82 @@ class ZipReader private constructor(private val entries: Map<String, ByteArray>)
                 // name into a file path is protected here.
                 if (name.startsWith("/") || name.split('/').any { it == ".." }) continue
 
-                val raw = readLocalEntry(data, localOffset, method, compressedSize) ?: continue
-                if (raw.size != uncompressedSize && method == 0) continue
-                map[name] = raw
+                val entry = readLocalEntry(source, localOffset, method, compressedSize, uncompressedSize)
+                    ?: continue
+                map[name] = entry
             }
             if (map.isEmpty()) return null
-            return ZipReader(map)
+            return map
         }
 
         /** Next central-directory-header signature at or after [from]. */
-        private fun nextCentralHeader(data: ByteArray, from: Int): Int {
-            var i = maxOf(0, from)
-            while (i + 4 <= data.size) {
-                if (data[i].toInt() == 0x50 && data[i + 1].toInt() == 0x4B &&
-                    data[i + 2].toInt() == 0x01 && data[i + 3].toInt() == 0x02
-                ) return i
-                i++
+        private fun nextCentralHeader(source: Source, from: Long): Long {
+            // Scanned in chunks so a corrupt archive costs a few reads
+            // rather than one read per byte.
+            val chunk = ByteArray(64 * 1024)
+            var at = maxOf(0, from)
+            while (at < source.size) {
+                val length = minOf(chunk.size.toLong(), source.size - at).toInt()
+                val bytes = source.read(at, length) ?: return -1
+                for (i in 0..bytes.size - 4) {
+                    if (bytes[i].toInt() == 0x50 && bytes[i + 1].toInt() == 0x4B &&
+                        bytes[i + 2].toInt() == 0x01 && bytes[i + 3].toInt() == 0x02
+                    ) return at + i
+                }
+                at += bytes.size
             }
             return -1
         }
 
         /**
-         * Reads the entry's payload starting at its local header. The
-         * CENTRAL directory's compressedSize is authoritative: when a writer
-         * streams an entry it sets flag bit 3 (data descriptor) and leaves the
-         * sizes in the LOCAL header as zero, so trusting the local copy
-         * inflates nothing and the entry silently disappears.
+         * Resolves a central-directory record to the payload's offset.
+         *
+         * The CENTRAL directory's compressedSize is authoritative: when a
+         * writer streams an entry it sets flag bit 3 (data descriptor) and
+         * leaves the sizes in the LOCAL header as zero, so trusting the
+         * local copy inflates nothing and the entry silently disappears.
+         *
+         * The payload itself is NOT read here — only the local header, so a
+         * 419 MB archive costs one 30-byte read per member.
          */
-        private fun readLocalEntry(data: ByteArray, localOffset: Int, method: Int, compressedSize: Int): ByteArray? {
-            if (localOffset < 0 || localOffset + 30 > data.size) return null
+        private fun readLocalEntry(
+            source: Source,
+            localOffset: Long,
+            method: Int,
+            compressedSize: Long,
+            uncompressedSize: Long,
+        ): Entry? {
+            if (localOffset < 0 || localOffset + 30 > source.size) return null
             // Local header, APPNOTE 4.3.7: sig(4) verNeed(2) flags(2)
             // method(2) modTime(2) modDate(2) crc(4) csize(4) usize(4)
             // nameLen(2) extraLen(2). Same narrow-field trap as the central
             // directory: mod time/date is 2+2, not one int.
-            fun u16(at: Int): Int =
-                (data[at].toInt() and 0xFF) or ((data[at + 1].toInt() and 0xFF) shl 8)
-            fun u32(at: Int): Long =
-                (data[at].toLong() and 0xFF) or
-                    ((data[at + 1].toLong() and 0xFF) shl 8) or
-                    ((data[at + 2].toLong() and 0xFF) shl 16) or
-                    ((data[at + 3].toLong() and 0xFF) shl 24)
-            if (data[localOffset].toInt() != 0x50 || data[localOffset + 1].toInt() != 0x4B ||
-                data[localOffset + 2].toInt() != 0x03 || data[localOffset + 3].toInt() != 0x04
+            val header = source.read(localOffset, 30) ?: return null
+            if (header[0].toInt() != 0x50 || header[1].toInt() != 0x4B ||
+                header[2].toInt() != 0x03 || header[3].toInt() != 0x04
             ) return null
-            val m = u16(localOffset + 8)
+            val m = u16(header, 8)
             if (m != method) return null
-            val nameLen = u16(localOffset + 26)
-            val extraLen = u16(localOffset + 28)
+            val nameLen = u16(header, 26)
+            val extraLen = u16(header, 28)
+            val localCompressed = u32(header, 18)
             // The CENTRAL directory's compressedSize is authoritative: a writer
             // that streams an entry sets flag bit 3 (data descriptor) and leaves
             // the local sizes as zero, so trusting the local copy inflates
             // nothing and the entry silently disappears.
-            val cs = if (compressedSize > 0) compressedSize else u32(localOffset + 18).toInt()
+            val cs = if (compressedSize > 0) compressedSize else localCompressed
             val dataStart = localOffset + 30 + nameLen + extraLen
-            if (cs <= 0 || dataStart + cs > data.size) return null
-            val compressed = data.copyOfRange(dataStart, dataStart + cs)
-            return when (method) {
-                0 -> compressed
-                8 -> tryInflate(compressed)
-                else -> null
-            }
+            if (cs <= 0 || dataStart + cs > source.size) return null
+            // A STORED entry's payload IS its uncompressed size; when the
+            // directory disagrees the entry is not readable, and the old
+            // reader dropped it at parse time.
+            if (method == 0 && uncompressedSize != 0xFFFFFFFFL && cs != uncompressedSize) return null
+            return Entry(
+                method = method,
+                compressedSize = cs,
+                uncompressedSize = uncompressedSize,
+                dataOffset = dataStart,
+            )
         }
 
         private fun tryInflate(compressed: ByteArray): ByteArray? {
@@ -209,6 +364,26 @@ class ZipReader private constructor(private val entries: Map<String, ByteArray>)
                 null
             }
         }
+
+        /** Little-endian 16-bit field at [at]. */
+        private fun u16(bytes: ByteArray, at: Int): Int =
+            (bytes[at].toInt() and 0xFF) or ((bytes[at + 1].toInt() and 0xFF) shl 8)
+
+        /** Little-endian 32-bit field at [at], unsigned. */
+        private fun u32(bytes: ByteArray, at: Int): Long =
+            (bytes[at].toLong() and 0xFF) or
+                ((bytes[at + 1].toLong() and 0xFF) shl 8) or
+                ((bytes[at + 2].toLong() and 0xFF) shl 16) or
+                ((bytes[at + 3].toLong() and 0xFF) shl 24)
+
+        /** Little-endian 64-bit field at [at]. */
+        private fun u64(bytes: ByteArray, at: Int): Long {
+            var value = 0L
+            for (i in 0 until 8) {
+                value = value or ((bytes[at + i].toLong() and 0xFF) shl (8 * i))
+            }
+            return value
+        }
     }
 
     val names: Set<String> get() = entries.keys
@@ -216,16 +391,45 @@ class ZipReader private constructor(private val entries: Map<String, ByteArray>)
     fun has(name: String): Boolean = entries.containsKey(name)
 
     /** Decoded text for the entry, or null when absent. */
-    fun text(name: String): String? = entries[name]?.toString(Charsets.UTF_8)
+    fun text(name: String): String? = data(name)?.toString(Charsets.UTF_8)
 
     /** Raw bytes for the entry, or null when absent. */
-    fun data(name: String): ByteArray? = entries[name]
+    fun data(name: String): ByteArray? {
+        val entry = entries[name] ?: return null
+        val compressedSize = entry.compressedSize
+        if (compressedSize <= 0 || compressedSize > Int.MAX_VALUE) return null
+        val compressed = source.read(entry.dataOffset, compressedSize.toInt()) ?: return null
+        if (compressed.size.toLong() != compressedSize) return null
+        return when (entry.method) {
+            0 -> compressed
+            8 -> tryInflate(compressed)
+            else -> null
+        }
+    }
 
     /** Case-insensitive name match (some EPUBs carry odd casing). */
     fun textIgnoringCase(name: String): String? {
-        entries[name]?.let { return it.toString(Charsets.UTF_8) }
+        data(name)?.let { return it.toString(Charsets.UTF_8) }
         val lower = name.lowercase()
-        return entries.entries.firstOrNull { it.key.lowercase() == lower }
-            ?.value?.toString(Charsets.UTF_8)
+        val key = entries.keys.firstOrNull { it.lowercase() == lower } ?: return null
+        return data(key)?.toString(Charsets.UTF_8)
+    }
+
+    /**
+     * How many bytes this reader has pulled off its source so far — the
+     * measure of the streaming property: a reader over a 419 MB archive
+     * that has only parsed the central directory has read kilobytes, not
+     * megabytes. Exposed for the JVM pin.
+     */
+    internal val bytesRead: Long
+        get() = when (source) {
+            is ByteArraySource -> source.bytesRead
+            is FileSource -> source.bytesRead
+            else -> 0L
+        }
+
+    /** Releases the file handle (a no-op for a byte-array source). */
+    override fun close() {
+        source.close()
     }
 }

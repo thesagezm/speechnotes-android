@@ -481,6 +481,49 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
+- **LARGE-BOOK-1: the EPUB archive is never whole in memory (user, 2026-12-09) —
+  2 files changed, 1 new (+350/-60), DEVICE-VERIFIED.** An EPUB over ~200 MB
+  could not be read at all: `importEpub` did
+  `ZipReader.parse(file.readBytes())`, so a 419 MB EPUB heap-allocated its whole
+  body on a 192 MB-growth-limit heap and died with
+  "Throwing OutOfMemoryError: Failed to allocate a 419577192 byte allocation"
+  (×2), `runCatching` swallowed it, and the shelf showed "Could not read that
+  EPUB" — the user's own BookDrop history is exactly this family ("accepts
+  small files but not large files"; a 42 MB padded EPUB imports fine, which
+  is why this stayed invisible).
+  - **THE PORT.** `ZipReader` no longer holds every entry's bytes. It holds the
+    central directory only — one record per member (name, method, sizes, the
+    payload's offset) — and reads + inflates an entry ONLY when a caller asks
+    for it. `ZipReader.open(file)` serves that off a `RandomAccessFile`, so a
+    1.5 GB archive costs its directory plus the handful of small entries the
+    parser actually reads (container.xml, the OPF, the NCX/nav, the cover).
+    `parse(data)` still serves a whole byte array: the doc converters
+    (DocumentParsers, DocumentSlides, BookHtmlParser, ServedBookDoc) are handed
+    bytes they have already read and their archives are small by construction.
+  - **WHAT THE PORT FIXED BESIDES THE OOM:** the local header is now validated
+    at parse time without reading the payload (one 30-byte read per member),
+    the ZIP64 EOCD path also picks up the real entry count and CD size (only
+    the offset was read before), entries' sizes are Long (a ZIP64 entry can
+    exceed Int), the corrupt-directory resync scans in 64 KB chunks instead
+    of one read per byte, and a byte-count is exposed as the measure of the
+    streaming property.
+  - **ALL FOUR EPUB CALL SITES MOVED OFF `readBytes()`:** importEpub,
+    extractEpubCover, chapterText (speech text) and the TOC depth back-fill —
+    each wrapped in `zip.use { }` so the file handle closes with the work.
+  - **Evidence.** 496/496 JVM green (6 new streaming pins: a 16 MB STORED
+    payload reads < 1 MB off the disk to list its entries; reading a small
+    entry does not pull the big one; the big entry is still exact when asked
+    for; a deflated 8 MB payload is not inflated to list; the file reader and
+    the byte-array reader agree; a non-zip opens as nothing). **Device (x86_64
+   APK md5 54179095…):** the exact 419 MB EPUB that OOM'd the import now
+    imports, opens in the reader and speaks its chapters; the 1.57 GB EPUB
+    imports too (6 chapters + a contents sheet); chapter 3 of the 1.5 GB book
+    narrates from the archive (speech text read off the disk, entry by entry)
+    with the Dalvik heap at 8 MB. Zero OutOfMemory / "Failed to allocate"
+    lines in logcat across all of it. The app now logs what came off the disk
+    on every import: `BookImport: original.epub — 0 MB on disk, 4 chapters,
+    4 TOC rows`.
+
 - **LINUX-TOC-PORT: CODE COMPLETE + DEVICE-VERIFIED (2026-12-09) — 5
   files changed (+262/-42), 2 files new.** The user's ask: port
   speechnotes-linux `75f1ce9`'s NCX stack parser so a textbook's
@@ -697,8 +740,10 @@ commit, `git push` after verify, and NO machine identifiers in any file.
     this session, so the fallback chain is armed and the repro is documented,
     not force-fired.**
 
-- **QUEUED: LARGE-BOOK-1 — an EPUB over ~200 MB cannot be read at all (the
-  OOM the 1.5 GB device re-test proved again).** `importEpub`
+- ~~**QUEUED: LARGE-BOOK-1 — an EPUB over ~200 MB cannot be read at all (the~~
+  OOM the 1.5 GB device re-test proved again).**
+  **DONE 2026-12-09 — the ZIP reader streams off the disk instead of
+  readBytes(); see Completed Units and In Flight.** `importEpub`
   (`SpeechnotesViewModel.kt` ~line 1058) does `ZipReader.parse(file.readBytes
   ())` — a 419 MB EPUB heap-allocates its whole body on a 192 MB-growth-limit
   heap: "Throwing OutOfMemoryError: Failed to allocate a 419577192 byte
@@ -824,7 +869,9 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   (2026-12-09: PROGRESS-INDICATORS in commit `61a6c9b`, LINUX-TOC-PORT
   with its one-off back-fill and the Contents-sheet indentation; see
   Completed Units). The next unit is LARGE-BOOK-1 (stream the EPUB zip
-  instead of `readBytes()`).** FILE-PICKER-1 stays a watch
+  instead of `readBytes()`) — **DONE 2026-12-09 (see Completed Units);
+  the next units are FMT-4, FMT-3-RUST-1 and the doc-format wave.**
+  FILE-PICKER-1 stays a watch
   item (no code unless the NPE
   recurs), then FMT-4 / FMT-3-RUST-1 as their own units, and FMT-3's
   device spot-check folds into the next books wave** (SELECTION-READFROM's
@@ -2515,6 +2562,15 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-12-09 — LARGE-BOOK-1: a 1.5 GB EPUB imports, opens and speaks
+  (device-verified, +350/-60, 1 file new).** See In Flight. Summary: the ZIP
+  reader stopped holding the whole archive in memory — it keeps the central
+  directory and reads an entry only when it is asked for — and all four EPUB
+  call sites moved off `readBytes()` onto `ZipReader.open(file)`.
+  496/496 JVM green; device proof: the 419 MB EPUB that used to die with
+  "Failed to allocate a 419577192 byte allocation" imports and speaks, and
+  the 1.57 GB one imports with 6 chapters, with the heap at 8 MB.
 
 - **2026-12-09 — LINUX-TOC-PORT: a nested table of contents arrives with its
   shape intact (device-verified, +262/-42, 2 files new).** See In Flight.

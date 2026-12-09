@@ -1061,30 +1061,38 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         var failure: String? = null
         val parsed = withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val zip = com.speechnotes.app.logic.ZipReader.parse(file.readBytes())
+                // LARGE-BOOK-1: the archive is read OFF THE DISK, entry by
+                // entry. `readBytes()` put the whole file on the heap (a
+                // 419 MB EPUB died with "Failed to allocate a 419577192
+                // byte allocation" and the shelf said "Could not read that
+                // EPUB"); the reader now walks only the central directory
+                // and pulls the handful of small entries the parser needs.
+                val zip = com.speechnotes.app.logic.ZipReader.open(file)
                 if (zip == null) {
                     failure = "This EPUB is malformed — chapters and speech may be unavailable."
                     null
                 } else {
-                    val info = com.speechnotes.app.logic.EpubParser.parse(zip)
-                    if (info.spine.isEmpty()) {
-                        failure = "This EPUB has no readable chapters — speech may be unavailable."
-                    } else {
-                        // Cover extraction rides along inside the same IO block —
-                        // the cover bytes come straight out of the archive.
-                        val coverWritten = info.coverPath?.let { path ->
-                            zip.data(path)?.let { bytes ->
-                                runCatching {
-                                    com.speechnotes.app.logic.AppFiles.bookCoverFile(book.id).writeBytes(bytes)
-                                }.isSuccess
+                    zip.use { archive ->
+                        val info = com.speechnotes.app.logic.EpubParser.parse(archive)
+                        if (info.spine.isEmpty()) {
+                            failure = "This EPUB has no readable chapters — speech may be unavailable."
+                        } else {
+                            // Cover extraction rides along inside the same IO block —
+                            // the cover bytes come straight out of the archive.
+                            val coverWritten = info.coverPath?.let { path ->
+                                archive.data(path)?.let { bytes ->
+                                    runCatching {
+                                        com.speechnotes.app.logic.AppFiles.bookCoverFile(book.id).writeBytes(bytes)
+                                    }.isSuccess
+                                }
+                            } ?: false
+                            if (!coverWritten) {
+                                LogStore.info("BookCovers: EPUB ${file.name} has no extractable cover — using a typographic one")
+                                syntheticCover(book.id, info.title ?: file.nameWithoutExtension)
                             }
-                        } ?: false
-                        if (!coverWritten) {
-                            LogStore.info("BookCovers: EPUB ${file.name} has no extractable cover — using a typographic one")
-                            syntheticCover(book.id, info.title ?: file.nameWithoutExtension)
                         }
+                        info
                     }
-                    info
                 }
             }.getOrNull()
         }
@@ -1129,6 +1137,15 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
             importError = failure,
         )
         books.endImport(manifest)
+        // LARGE-BOOK-1: the archive's size is logged on purpose. A 419 MB
+        // EPUB used to OOM the import ("Failed to allocate a 419577192
+        // byte allocation" → "Could not read that EPUB"); the streaming
+        // reader now walks it off the disk, and this line is the proof of
+        // what was on disk and what came out of it.
+        LogStore.info(
+            "BookImport: ${file.name} — ${file.length() / 1048576} MB on disk, " +
+                "${manifest.chapters.size} chapters, ${manifest.toc.size} TOC rows",
+        )
         showToast(failure ?: "Imported ${manifest.chapters.size} chapters")
     }
 
@@ -1547,11 +1564,15 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         val target = com.speechnotes.app.logic.AppFiles.bookCoverFile(bookId)
         if (target.isFile && target.length() > 0) return true
         return runCatching {
-            val zip = com.speechnotes.app.logic.ZipReader.parse(file.readBytes()) ?: return@runCatching false
-            val parsed = com.speechnotes.app.logic.EpubParser.parse(zip) ?: return@runCatching false
-            val bytes = parsed.coverPath?.let { zip.data(it) } ?: return@runCatching false
-            target.writeBytes(bytes)
-            true
+            // LARGE-BOOK-1: off the disk, entry by entry — never the whole
+            // archive on the heap.
+            val zip = com.speechnotes.app.logic.ZipReader.open(file) ?: return@runCatching false
+            zip.use { archive ->
+                val parsed = com.speechnotes.app.logic.EpubParser.parse(archive) ?: return@runCatching false
+                val bytes = parsed.coverPath?.let { archive.data(it) } ?: return@runCatching false
+                target.writeBytes(bytes)
+                true
+            }
         }.getOrElse {
             LogStore.warn("BookCovers: EPUB cover extract failed for ${file.name}: ${it.message}")
             false
@@ -1723,8 +1744,14 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
                 if (cached.isFile && cached.length() > 0) return@withContext cached.readText()
                 val chapter = book.chapters.getOrNull(chapterIndex) ?: return@withContext null
                 val original = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, originalExtension(book))
-                val zip = com.speechnotes.app.logic.ZipReader.parse(original.readBytes()) ?: return@withContext null
-                val text = zip.text(chapter.href ?: return@withContext null)?.let { com.speechnotes.app.logic.XhtmlText.plainText(it) }
+                // LARGE-BOOK-1: the archive is read off the disk and only
+                // THIS chapter's entry is pulled into memory — a 419 MB
+                // EPUB's chapter no longer costs the whole book.
+                val zip = com.speechnotes.app.logic.ZipReader.open(original) ?: return@withContext null
+                val text = zip.use { archive ->
+                    archive.text(chapter.href ?: return@withContext null)
+                        ?.let { com.speechnotes.app.logic.XhtmlText.plainText(it) }
+                }
                 if (text.isNullOrBlank()) null else {
                     runCatching { cached.parentFile?.mkdirs(); cached.writeText(text) }
                     text
@@ -2068,8 +2095,9 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         appScope.launch {
             val refreshed = withContext(Dispatchers.IO) {
                 runCatching {
-                    val zip = com.speechnotes.app.logic.ZipReader.parse(file.readBytes()) ?: return@runCatching null
-                    val info = com.speechnotes.app.logic.EpubParser.parse(zip)
+                    // LARGE-BOOK-1: off the disk, entry by entry.
+                    val zip = com.speechnotes.app.logic.ZipReader.open(file) ?: return@runCatching null
+                    val info = zip.use { archive -> com.speechnotes.app.logic.EpubParser.parse(archive) }
                     // Match line by line: the stored rows are the truth for
                     // labels and destinations, the re-parse only for depth.
                     com.speechnotes.app.logic.TocShape.mergeDepth(book.toc, info.toc)
