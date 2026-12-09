@@ -17,6 +17,25 @@ data class Book(
     val chapters: List<BookChapter> = emptyList(),
     /** TOC rows (label, chapter index) for the reader's sidebar. */
     val toc: List<BookTocEntry> = emptyList(),
+    /**
+     * LINUX-TOC-PORT: the TOC-shape revision that produced [toc].
+     *
+     * TOC depth (BookTocEntry.depth) landed after books were already on the
+     * shelf, so an existing manifest carries rows that are all depth 0 — the
+     * reader would render a nested table flat forever. The mismatch is
+     * caught once, on reader open, by a one-off Dispatchers.IO re-parse of
+     * the file, and the revision is stamped here so the work happens exactly
+     * once per book.
+     *
+     * THE DEFAULT IS 0, NOT THE CURRENT REVISION, and that is the whole
+     * trick: a manifest written before this field existed has no value for
+     * it, so it decodes to 0 — "parsed before depth existed" — and the
+     * back-fill runs. Defaulting to the current revision would have made
+     * every old book look already-fixed and the back-fill would never fire
+     * for exactly the books that need it. A fresh import stamps the current
+     * revision explicitly, because its rows were parsed WITH depth.
+     */
+    val tocVersion: Int = 0,
     /** 1-based last-opened chapter. */
     val position: Int = 1,
     /** Fraction within the chapter (EPUB CFI-backed on iOS; plain here). */

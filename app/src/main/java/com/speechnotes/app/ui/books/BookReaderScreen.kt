@@ -134,6 +134,18 @@ fun BookReaderScreen(vm: SpeechnotesViewModel, bookId: String, onBack: () -> Uni
         return
     }
 
+    // LINUX-TOC-PORT: a manifest stored before TOC depth existed carries an
+    // all-zero-depth toc, so its Contents sheet would render a nested table
+    // flat forever. Re-parse the file ONCE, off the main thread, and stamp
+    // Book.tocVersion so it never happens again. Re-parsing is
+    // Dispatchers.IO + a fresh ZipReader, so the reader's own WebView and the
+    // shelf are untouched, and a re-parse that fails keeps the existing
+    // rows rather than emptying the sheet.
+    androidx.compose.runtime.LaunchedEffect(bookId, book.tocVersion) {
+        if (!com.speechnotes.app.logic.TocShape.needsBackfill(book)) return@LaunchedEffect
+        vm.backfillEpubTocDepth(book)
+    }
+
     // Every reader carries its own transport — the global mini-player must
     // not stack on top of it (miniPlayerSuppressed parity). Releasing on
     // dispose brings the bar (and the lock screen) back.
@@ -595,36 +607,43 @@ private fun EpubReader(
                         itemsIndexed(book.toc, key = { i, _ -> "m$i" }) { _, entry ->
                             ListItem(
                                 headlineContent = { Text(entry.label) },
-                                modifier = Modifier.clickable {
-                                    showToc = false
-                                    currentChapter = entry.chapterIndex
-                                    vm.saveBookPosition(book.id, entry.chapterIndex + 1, 0.0, null)
-                                    // An anchored TOC row jumps by its own href —
-                                    // epub.js's display(href) resolves spine AND
-                                    // anchor, which the chapter-index jump could
-                                    // never reach (the fragment was the one thing
-                                    // the spine match had to strip). Plain rows
-                                    // keep the chapter-index jump.
-                                    if (entry.href != null) {
-                                        // URLEncoder is FORM encoding — a space
-                                        // becomes '+' and the href misses its
-                                        // file; decode-safe percent form instead.
-                                        val encoded = java.net.URLEncoder
-                                            .encode(entry.href, "UTF-8")
-                                            .replace("+", "%20")
-                                        webViewRef.value?.evaluateJavascript(
-                                            "window.readerGoToHref && window.readerGoToHref(\"$encoded\");", null,
-                                        )
-                                    } else {
-                                        webViewRef.value?.evaluateJavascript(
-                                            "window.readerGoChapter && window.readerGoChapter(${entry.chapterIndex});", null,
-                                        )
-                                    }
-                                    // R3 (iOS 583acdb): a Contents jump during
-                                    // read-along MOVES the speech.
-                                    if (vm.isBookNarrating(book)) {
-                                        vm.narrateFromSpot(book, entry.chapterIndex)
-                                    }
+                                // LINUX-TOC-PORT: indent by the NCX/nav depth,
+                                // the same 16 dp/level the DOC sheet uses — a
+                                // nested table (volume/part/chapter/section)
+                                // now reads as a hierarchy instead of N
+                                // identical rows.
+                                modifier = Modifier
+                                    .padding(start = (entry.depth * 16).dp)
+                                    .clickable {
+                                        showToc = false
+                                        currentChapter = entry.chapterIndex
+                                        vm.saveBookPosition(book.id, entry.chapterIndex + 1, 0.0, null)
+                                        // An anchored TOC row jumps by its own href —
+                                        // epub.js's display(href) resolves spine AND
+                                        // anchor, which the chapter-index jump could
+                                        // never reach (the fragment was the one thing
+                                        // the spine match had to strip). Plain rows
+                                        // keep the chapter-index jump.
+                                        if (entry.href != null) {
+                                            // URLEncoder is FORM encoding — a space
+                                            // becomes '+' and the href misses its
+                                            // file; decode-safe percent form instead.
+                                            val encoded = java.net.URLEncoder
+                                                .encode(entry.href, "UTF-8")
+                                                .replace("+", "%20")
+                                            webViewRef.value?.evaluateJavascript(
+                                                "window.readerGoToHref && window.readerGoToHref(\"$encoded\");", null,
+                                            )
+                                        } else {
+                                            webViewRef.value?.evaluateJavascript(
+                                                "window.readerGoChapter && window.readerGoChapter(${entry.chapterIndex});", null,
+                                            )
+                                        }
+                                        // R3 (iOS 583acdb): a Contents jump during
+                                        // read-along MOVES the speech.
+                                        if (vm.isBookNarrating(book)) {
+                                            vm.narrateFromSpot(book, entry.chapterIndex)
+                                        }
                                 },
                             )
                         }

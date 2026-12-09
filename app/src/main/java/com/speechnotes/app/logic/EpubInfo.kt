@@ -7,7 +7,7 @@ import org.xml.sax.InputSource
 import java.io.ByteArrayInputStream
 
 /** One table-of-contents row, resolved to a ZIP entry path. */
-data class EpubTocEntry(val label: String, val href: String)
+data class EpubTocEntry(val label: String, val href: String, val depth: Int = 0)
 
 /**
  * What the library list + reader need to know about an EPUB without ever
@@ -60,7 +60,7 @@ object EpubParser {
                 val entries = NavDelegate.run(navData)
                 if (entries.isNotEmpty()) {
                     val navDir = directory(ofPath = navPath)
-                    return entries.map { EpubTocEntry(it.label, resolve(it.href, relativeToDir = navDir)) }
+                    return entries.map { EpubTocEntry(it.label, resolve(it.href, relativeToDir = navDir), it.depth) }
                 }
             }
         }
@@ -71,7 +71,7 @@ object EpubParser {
             val ncxData = archive.text(ncxPath)
             if (ncxData != null) {
                 val ncxDir = directory(ofPath = ncxPath)
-                return NcxDelegate.run(ncxData).map { EpubTocEntry(it.label, resolve(it.href, relativeToDir = ncxDir)) }
+                return NcxDelegate.run(ncxData).map { EpubTocEntry(it.label, resolve(it.href, relativeToDir = ncxDir), it.depth) }
             }
         }
         return emptyList()
@@ -228,17 +228,43 @@ object EpubParser {
         }
     }
 
-    data class NavEntry(val label: String, val href: String)
+    data class NavEntry(val label: String, val href: String, val depth: Int = 0)
 
     object NavDelegate {
         fun run(data: String): List<NavEntry> {
             val doc = parseXml(data) ?: return emptyList()
             val result = ArrayList<NavEntry>()
+            // Depth = the count of enclosing list elements, minus the
+            // outermost one. The EPUB3 nav nests a <ul> (or bare <li>s at
+            // the top level) inside each level, so walking the parent
+            // chain by local name recovers the shape the flat
+            // getElementsByTagName("a") walk threw away (LINUX-TOC-PORT:
+            // the Contents sheet had nothing to indent by).
+            //
+            // THE OFF-BY-ONE: the outermost list is itself level 1 — its
+            // rows are the top level (depth 0), exactly like the NCX's
+            // top-level navPoints. Counting every ancestor without the
+            // -1 reported the first row at depth 1, which shifted the
+            // whole sheet one level right (the fixture caught it).
+            // Counting <ol> AND <ul> keeps mixed nesting honest.
+            fun append(a: Element) {
+                val href = attr(a, "href") ?: return
+                var lists = 0
+                var p: Node? = a.parentNode
+                while (p != null) {
+                    if (p.nodeType == Node.ELEMENT_NODE &&
+                        (localName(p) == "ol" || localName(p) == "ul")
+                    ) lists++
+                    p = p.parentNode
+                }
+                // The outermost list is level 1 → its rows are depth 0.
+                val depth = (lists - 1).coerceAtLeast(0)
+                result.add(NavEntry(textContent(a), href, depth))
+            }
             val anchors = doc.getElementsByTagName("a")
             for (i in 0 until anchors.length) {
                 val a = anchors.item(i) as? Element ?: continue
-                val href = attr(a, "href") ?: continue
-                result.add(NavEntry(textContent(a), href))
+                append(a)
             }
             return result
         }
@@ -248,14 +274,37 @@ object EpubParser {
         fun run(data: String): List<NavEntry> {
             val doc = parseXml(data) ?: return emptyList()
             val result = ArrayList<NavEntry>()
-            val points = doc.getElementsByTagName("navPoint")
-            for (i in 0 until points.length) {
-                val point = points.item(i) as? Element ?: continue
+            // Depth = the count of enclosing navPoint elements, i.e. the
+            // parent chain's length in navPoints. Counted from each point's
+            // own parent chain rather than from a document-order index, so a
+            // flat (un-nested) NCX still reports every row at depth 0 and a
+            // deeply nested one keeps its own label AND its own depth.
+            fun append(point: Element) {
+                var depth = 0
+                var p: Node? = point.parentNode
+                while (p != null) {
+                    if (p.nodeType == Node.ELEMENT_NODE && localName(p) == "navPoint") depth++
+                    p = p.parentNode
+                }
+                // The label lookup is item(0) of the point's descendant
+                // <text> elements, which is the point's OWN
+                // <navLabel><text> because a navPoint's own label always
+                // precedes its nested navPoints in document order. It is
+                // fragile-by-accident rather than correct-by-construction,
+                // so the depth walk above is what this fix actually
+                // changes; a recursive label read would be the belt, and is
+                // deliberately not part of this unit's scope.
                 val labelEls = point.getElementsByTagName("text")
                 val label = if (labelEls.length > 0) textContent(labelEls.item(0)) else ""
                 val contentEls = point.getElementsByTagName("content")
                 val src = if (contentEls.length > 0) (contentEls.item(0) as? Element)?.let { attr(it, "src") } else null
-                if (src != null) result.add(NavEntry(label, src))
+                if (src == null) return
+                result.add(NavEntry(label, src, depth))
+            }
+            val points = doc.getElementsByTagName("navPoint")
+            for (i in 0 until points.length) {
+                val point = points.item(i) as? Element ?: continue
+                append(point)
             }
             return result
         }

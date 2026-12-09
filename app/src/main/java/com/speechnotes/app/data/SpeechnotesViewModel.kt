@@ -1114,9 +1114,18 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
                 BookTocEntry(
                     label = entry.label,
                     chapterIndex = if (index >= 0) index else 0,
+                    // LINUX-TOC-PORT: the NCX parent-chain depth (or the
+                    // EPUB3 nav's <ol> nesting). The Contents sheet indents
+                    // by it, so a nested table reads as volumes/parts/
+                    // chapters/sections instead of N identical rows.
+                    depth = entry.depth,
                     href = entry.href.takeIf { index >= 0 },
                 )
             },
+            // LINUX-TOC-PORT: these rows were parsed WITH depth, so the
+            // manifest is already at the current TOC revision and never
+            // needs the one-off back-fill.
+            tocVersion = com.speechnotes.app.logic.TocShape.CURRENT,
             importError = failure,
         )
         books.endImport(manifest)
@@ -2040,6 +2049,50 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
     }
 
     // MARK: - Reader positions
+
+    /**
+     * LINUX-TOC-PORT: re-parse [book]'s EPUB once, off the main thread, to
+     * fill in the parent-chain depth the manifest was stored without, so a
+     * nested Contents sheet stops rendering flat.
+     *
+     * Labels and chapter indices are KEPT from the stored rows — the
+     * re-parse only supplies the depth, line by line, so a re-parse that
+     * changed anything else could not silently rewrite the shelf. A
+     * re-parse that fails, or whose row count no longer matches, keeps the
+     * existing table (stale-but-present beats empty), and either way the
+     * version is stamped so this runs at most once per book.
+     */
+    fun backfillEpubTocDepth(book: Book) {
+        val file = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, "epub").takeIf { it.isFile }
+            ?: return
+        appScope.launch {
+            val refreshed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val zip = com.speechnotes.app.logic.ZipReader.parse(file.readBytes()) ?: return@runCatching null
+                    val info = com.speechnotes.app.logic.EpubParser.parse(zip)
+                    // Match line by line: the stored rows are the truth for
+                    // labels and destinations, the re-parse only for depth.
+                    com.speechnotes.app.logic.TocShape.mergeDepth(book.toc, info.toc)
+                }.getOrNull()
+            }
+            val rows = refreshed ?: book.toc
+            if (refreshed == null) {
+                // The file on disk did not re-parse into the same table.
+                // The old rows stay (stale-but-present beats empty) and the
+                // version is stamped anyway, so this is a one-off and not
+                // a retry loop.
+                LogStore.warn("TocBackfill: ${book.title} — re-parse did not match the stored table; kept the old rows")
+            } else {
+                LogStore.info("TocBackfill: ${book.title} — ${rows.size} rows, depths=${rows.map { it.depth }}")
+            }
+            books.save(
+                book.copy(
+                    toc = rows,
+                    tocVersion = com.speechnotes.app.logic.TocShape.CURRENT,
+                ),
+            )
+        }
+    }
 
     /** EPUB/PDF position: 1-based chapter/page, chapter fraction, epub.js CFI. */
     fun saveBookPosition(bookId: String, position: Int, fraction: Double, cfi: String?) {

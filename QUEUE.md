@@ -481,6 +481,54 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## In Flight / Last Push
 
+- **LINUX-TOC-PORT: CODE COMPLETE + DEVICE-VERIFIED (2026-12-09) — 5
+  files changed (+262/-42), 2 files new.** The user's ask: port
+  speechnotes-linux `75f1ce9`'s NCX stack parser so a textbook's
+  Volume/Part/Chapter/Section hierarchy survives the parse instead of
+  arriving as N identical flat rows.
+  - **THE PORT.** `EpubTocEntry`/`NavEntry` carry a `depth`. The NCX
+    delegate counts each row's enclosing `navPoint` ancestors; the EPUB3
+    nav delegate counts enclosing `ol`/`ul` ancestors MINUS ONE (the
+    outermost list IS level 1, so its rows are depth 0 — counting every
+    ancestor put the whole sheet one level right, and the fixture caught
+    it). Both walks are parent-chain walks, not document-order indexes, so
+    a flat NCX still reports every row at depth 0 and a nested one keeps
+    each row's OWN label AND its own depth.
+  - **THE RENDER.** `BookReaderScreen`'s EPUB Contents sheet indents by
+    `entry.depth * 16.dp` — the same step the DOC sheet uses.
+  - **THE MIGRATION.** Books imported before depth existed carry an
+    all-zero-depth table, and "flat" and "flat by data loss" look
+    identical on the shelf, so the reader re-parses the file ONCE on
+    open (`Dispatchers.IO`, a fresh `ZipReader`), copies the depth onto
+    the STORED rows (labels and destinations are the stored rows' — the
+    re-parse only ever supplies depth), and stamps `Book.tocVersion` so
+    it never happens again. `TocShape.needsBackfill` covers EPUB only
+    (the doc readers already produced depth) and never an empty TOC.
+  - **TWO BUGS FOUND WHILE PORTING (both would have made the unit
+    silently do nothing):**
+    (a) **`Book.tocVersion` defaulted to the CURRENT revision** — so
+    every manifest written before the field existed decoded as "already
+    fixed" and the back-fill never fired for exactly the books that need
+    it. The default is now 0 ("parsed before depth existed") and a fresh
+    import stamps the current revision explicitly.
+    (b) **THE BACK-FILL MATCHED ROWS BY THE HREF WITH ITS FRAGMENT
+    STRIPPED** — which collapses every anchored row of the same chapter
+    (Volume 1 / Part I / Chapter 1 / Section 1 all live in `ch1.xhtml`)
+    onto ONE map entry, so the last row's depth won and the whole
+    chapter came out at one level. The key is the FULL href now, with a
+    positional fallback for a row whose stored href is null. The merge
+    moved into `logic/TocShape.mergeDepth` so it is JVM-testable.
+  - **Evidence.** 490/490 JVM green (10 new NCX/nav pins + 4
+    back-fill pins, including one that decodes a manifest with no
+    `tocVersion` field and asserts it reads as stale). Device (x86_64
+    split APK, md5 `7c5d442d…`): the Contents sheet of the nested
+    "Nelson Pediatrics" EPUB indents by exactly one level per row —
+    uiautomator bounds `Volume 1` x0=352, `Part I` x0=384, `Chapter 1`
+    x0=416 (32 px = 16 dp at density 2). The one-off back-fill fires on
+    a stale manifest and only once: logcat `TocBackfill: The Winding
+    Road — 3 rows, depths=[0, 0, 0]` on the first open of a book
+    imported before depth existed, and NO second line on the next open.
+
 - **NOTE-INTERACTION (left-click / paste / caret / Speak-from-here):
   CODE COMPLETE + DEVICE-VERIFIED (2026-12-04) — 2 files (+126/-28).**
   The user's four note-interaction findings, each root-caused on the
@@ -759,7 +807,11 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   two new asks: PROGRESS-INDICATORS (verify downloads + BookDrop sending
   show progress) and LINUX-TOC-PORT (port speechnotes-linux's NCX stack-
   parser: depth per navPoint + the row's own label/href so a textbook's
-  Volume/Part/Chapter hierarchy survives).** FILE-PICKER-1 stays a watch
+  Volume/Part/Chapter hierarchy survives) — **BOTH DONE
+  (2026-12-09: PROGRESS-INDICATORS in commit `61a6c9b`, LINUX-TOC-PORT
+  with its one-off back-fill and the Contents-sheet indentation; see
+  Completed Units). The next unit is LARGE-BOOK-1 (stream the EPUB zip
+  instead of `readBytes()`).** FILE-PICKER-1 stays a watch
   item (no code unless the NPE
   recurs), then FMT-4 / FMT-3-RUST-1 as their own units, and FMT-3's
   device spot-check folds into the next books wave** (SELECTION-READFROM's
@@ -2451,6 +2503,18 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 
 ## Completed Units
 
+- **2026-12-09 — LINUX-TOC-PORT: a nested table of contents arrives with its
+  shape intact (device-verified, +262/-42, 2 files new).** See In Flight.
+  Summary: the NCX and EPUB3-nav delegates now walk each row's PARENT CHAIN
+  for depth (the nav's outermost list is level 1, so its rows are depth 0),
+  the EPUB Contents sheet indents 16 dp per level, and a book imported
+  before depth existed is re-parsed ONCE on open to recover its shape —
+  with the revision stamped so it never happens again. Two bugs found while
+  porting would have made the migration a no-op (the version defaulting to
+  "already current", and the row match keying on the href without its
+  fragment). 490/490 JVM green; device proof = the Contents sheet's rows
+  step one level each (x0 352 / 384 / 416) and the back-fill logs once and
+  only once.
 - **2026-12-04 — NOTE-INTERACTION: the editor's paste is alive, the caret
   lands where you tap, the note rows stopped eating taps (the user's four
   findings, one unit, device-verified, +126/-28 in 2 files).** See In
