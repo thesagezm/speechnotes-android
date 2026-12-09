@@ -2163,21 +2163,6 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
     }
 
     /**
-     * READFROM-1: "Read from here" straight from the shelf — narrates the
-     * book from its SAVED spot without opening the reader first: chapter +
-     * position fraction for text books ([narrateFromSpot] resolves the
-     * exact offset, the reader's rail-Play path), saved audio chapter +
-     * offset for audiobooks.
-     */
-    fun readBookFromHere(book: Book) {
-        if (book.format == Book.FORMAT_AUDIO) {
-            audioBooks.play(book, savedAudioChapter(book), savedAudioOffsetMs(book))
-        } else {
-            narrateFromSpot(book, book.position - 1, book.positionFraction)
-        }
-    }
-
-    /**
      * Imports a Joplin `.jex` archive: notes (`<id>.md` + trailing metadata),
      * notebooks (`type_: 2`) and their resources are mapped back into this
      * app's model; resource links are rewritten to `speechnotes://note-image`

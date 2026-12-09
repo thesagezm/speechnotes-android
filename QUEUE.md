@@ -528,6 +528,19 @@ commit, `git push` after verify, and NO machine identifiers in any file.
     a stale manifest and only once: logcat `TocBackfill: The Winding
     Road — 3 rows, depths=[0, 0, 0]` on the first open of a book
     imported before depth existed, and NO second line on the next open.
+- **BOOK-SHEET READFROM-REMOVAL (user, 2026-12-04): CODE COMPLETE +
+  DEVICE-VERIFIED (2026-12-09) — 2 files.** Verbatim: *"remove that
+  option read from here when you tap on a book to open it... its redundant
+  we already have the read option"*. The book sheet carried BOTH "Read"
+  (opens the reader) and READFROM-1's "Read from here" (narrates from the
+  saved spot) — two ways to do one thing, side by side. The redundant
+  button is gone, along with the now-dead `vm.readBookFromHere(book)`.
+  Nothing was lost: narrating from the saved spot is still the reader's
+  own play control and the shelf row's action. Device evidence: the
+  sheet for "Nelson Pediatrics" (EPUB · 4 chapters) and for "Hermione
+  BookDrop Test" (EPUB · 1 chapter) now shows Read / Send with BookDrop /
+  Delete book and no "Read from here".
+
 
 - **NOTE-INTERACTION (left-click / paste / caret / Speak-from-here):
   CODE COMPLETE + DEVICE-VERIFIED (2026-12-04) — 2 files (+126/-28).**
@@ -2515,6 +2528,12 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   fragment). 490/490 JVM green; device proof = the Contents sheet's rows
   step one level each (x0 352 / 384 / 416) and the back-fill logs once and
   only once.
+- **2026-12-09 — BOOK-SHEET READFROM-REMOVAL: one button for one job
+  (device-verified, 2 files).** See In Flight. Summary: the book sheet's
+  "Read from here" is gone — "Read" already opens the book, and narrating
+  from the saved spot is the reader's play control and the shelf row's
+  action. The dead `vm.readBookFromHere(book)` went with it.
+
 - **2026-12-04 — NOTE-INTERACTION: the editor's paste is alive, the caret
   lands where you tap, the note rows stopped eating taps (the user's four
   findings, one unit, device-verified, +126/-28 in 2 files).** See In

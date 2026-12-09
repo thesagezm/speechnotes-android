@@ -254,10 +254,6 @@ fun BooksScreen(
                 openBook = null
                 onOpenReader(book.id)
             },
-            onReadFromHere = {
-                openBook = null
-                vm.readBookFromHere(book)
-            },
             // Row tap = OPEN the reader AT that chapter; the play icon still
             // narrates just that chapter.
             onOpenChapter = { index ->
@@ -677,7 +673,6 @@ private fun BookDetailSheet(
     book: Book,
     onDismiss: () -> Unit,
     onRead: () -> Unit,
-    onReadFromHere: () -> Unit = {},
     onOpenChapter: (Int) -> Unit,
     onPlayChapter: (Int) -> Unit,
     onPlayAudioChapter: (Int) -> Unit,
@@ -734,15 +729,13 @@ private fun BookDetailSheet(
                 Text(if (book.format == Book.FORMAT_AUDIO) "Open audiobook player" else "Read")
             }
             Spacer(Modifier.height(4.dp))
-            // READFROM-1: narrates the book from its SAVED spot immediately —
-            // no reader detour (iOS's "Read from here" wording; the shelf
-            // sheet is Android's context menu for a book).
-            TextButton(onClick = onReadFromHere, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.size(8.dp))
-                Text("Read from here", color = MaterialTheme.colorScheme.primary)
-            }
-            Spacer(Modifier.height(4.dp))
+            // Removed 2026-12-04 (user: "its redundant we already have the
+            // read option"): the sheet used to carry BOTH "Read" and
+            // READFROM-1's "Read from here", which narrate from the same
+            // saved position and read as two ways to do one thing. "Read"
+            // is the one that opens the reader; narration from the saved
+            // spot still exists as the reader's own play control and the
+            // shelf row's action, so nothing was lost.
 
             TextButton(onClick = onSendWithBookDrop, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Computer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
