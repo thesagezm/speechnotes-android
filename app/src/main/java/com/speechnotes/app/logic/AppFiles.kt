@@ -30,6 +30,7 @@ object AppFiles {
         phononVoicesDir.mkdirs()
         nanoEdgeDir.mkdirs()
         nanoEdgeVoicesDir.mkdirs()
+        ocrDir.mkdirs()
     }
 
     val notesImagesDir: File get() = File(root, "note-images")
@@ -54,6 +55,11 @@ object AppFiles {
      */
     val nanoEdgeDir: File get() = File(root, "NanoEdge")
     val nanoEdgeVoicesDir: File get() = File(root, "NanoEdge/voices")
+    /**
+     * RapidOCR's models — the page detector, the English recogniser and the
+     * CJK fallback (speechnotes-linux's OCR ModelSet, engine "ocr").
+     */
+    val ocrDir: File get() = File(root, "Ocr")
 
     fun notesFile() = File(root, "notes.json")
     fun notesBackupFile() = File(root, "notes.backup.json")
@@ -89,6 +95,19 @@ object AppFiles {
         File(File(bookDirectory(id), "text"), "doc-v3-%04d.txt".format(chapterIndex))
     fun bookSpeechOffsetsFile(id: String, chapterIndex: Int): File =
         File(File(bookDirectory(id), "text"), "%04d.pages.json".format(chapterIndex))
+
+    /**
+     * One page's recognized text — the per-page OCR cache.
+     *
+     * The cache is what makes a scanned book usable: recognition is the
+     * slowest thing the app does (a second or more per page), and a chapter
+     * that re-OCRs its twenty pages every time the narration advances is
+     * why the move to the next chapter used to take so long. One file per
+     * page, so a stopped job keeps everything it already read and the next
+     * one continues where it stopped.
+     */
+    fun bookOcrPageFile(id: String, page: Int): File =
+        File(File(bookDirectory(id), "ocr"), "%05d.txt".format(page))
 
     fun bookExists(id: String): Boolean = File(booksDir, id).exists()
 

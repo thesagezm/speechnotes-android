@@ -106,6 +106,12 @@ fun SpeechSettingsScreen(vm: SpeechnotesViewModel, onBack: () -> Unit) {
                 if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 ModelDownloadRow(vm, kind)
             }
+            // The OCR graphs are not a speech engine, but they are models
+            // the app downloads and runs offline — so they live with the
+            // rest of them. The PDF reader's sheet carries the same row
+            // next to its Force-OCR switch.
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            OcrModelRow(vm)
         }
     }
 }

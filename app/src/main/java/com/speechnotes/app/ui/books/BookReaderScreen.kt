@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Stop
 import com.speechnotes.app.speech.SpeechState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -68,6 +69,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -1135,6 +1137,9 @@ private fun PdfReader(
     val landscape = com.speechnotes.app.ui.playback.isLandscape()
     val playProgress by vm.player.progress.collectAsState()
     val playRate by vm.player.rateMultiplier.collectAsState()
+    // The recognition run's progress — the reader shows where it is and
+    // offers a Stop, because a book of scans is minutes of work.
+    val ocrProgress by vm.bookOcrProgress.collectAsState()
     var showVoicePickerPdf by remember { mutableStateOf(false) }
     // iOS bookBarMinimized parity: the portrait page/transport bar collapses
     // to the shared pill and the page gets the space back.
@@ -1502,8 +1507,8 @@ private fun PdfReader(
             // takes every dp leading of the rail; playback and page stepping
             // ride the rail, the title row carries Contents, and the rail's
             // own landscapeRailMinimized collapse is the landscape minimizer
-            // — the portrait bookBarMinimized pill never applies in this
-            // orientation on iOS either.
+            // — the portrait pill/bookBarMinimized never applies here on
+            // iOS either.
             //
             // Recorded divergences: the rail steps PAGES here (iOS's stepper
             // steps chapters because PDFKit's own scroll/swipe turns pages;
@@ -1511,7 +1516,17 @@ private fun PdfReader(
             // gesture, so this rail is the only page stepper in landscape),
             // and it shows for chapter-less PDFs too (iOS gates the branch
             // on hasChapters) — it is their only play affordance.
-            Box(Modifier.weight(1f)) { pdfSurfaceWithReadAlong() }
+            Column(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f)) { pdfSurfaceWithReadAlong() }
+                // Only while it runs. The run's own end is announced
+                // (a toast, and the Contents sheet's row keeps the count
+                // and turns into Resume) — a live strip over the page that
+                // outlived its run was a second, lying "Stop" and the
+                // finished count of one book leaking into another's reader.
+                ocrProgress?.takeIf { it.running }?.let {
+                    OcrProgressStrip(it) { vm.stopBookOcr() }
+                }
+            }
         } else {
             Column(Modifier.fillMaxSize().weight(1f)) {
                 Box(Modifier.weight(1f)) { pdfSurfaceWithReadAlong() }
@@ -1561,6 +1576,12 @@ private fun PdfReader(
                                 .fillMaxWidth()
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
                         ) {
+                            // The recognition run's line — above the page
+                            // slider, always visible while it runs, with
+                            // the Stop that ends it.
+                            ocrProgress?.takeIf { it.running }?.let {
+                                OcrProgressStrip(it) { vm.stopBookOcr() }
+                            }
                             Slider(
                                 value = if (pageCount > 1) pageIndex.toFloat() / (pageCount - 1) else 0f,
                                 onValueChange = {
@@ -1691,14 +1712,28 @@ private fun PdfReader(
         com.speechnotes.app.ui.voice.VoicePickerSheet(vm = vm, onDismiss = { showVoicePickerPdf = false })
     }
 
+    // The sheet's own state lives OUTSIDE the sheet's scrolling list, so a
+    // row that scrolls out of view and back keeps what it was showing.
+    var forceOcr by remember(book.id) { mutableStateOf(book.forceOCR) }
+    var copyStatus by remember(book.id) { mutableStateOf<String?>(null) }
+    val copyScope = androidx.compose.runtime.rememberCoroutineScope()
+
     if (showOutline.value) {
         ModalBottomSheet(onDismissRequest = { showOutline.value = false }) {
-            Text(
-                "Contents",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
+            // ONE scroll for the whole sheet. The outline used to be a list
+            // with the settings rows (Force OCR, the models row, "Recognize
+            // pages now") stacked UNDER it in a plain Column, so on a short
+            // screen the OCR rows sat below the fold with no way to reach
+            // them: the swipe that should scroll simply closed the sheet.
+            // Every row is an item of one list now, and the sheet scrolls.
             LazyColumn(Modifier.padding(bottom = 24.dp)) {
+                item {
+                    Text(
+                        "Contents",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
                 itemsIndexed(visibleOutlineRows, key = { _, (index, _) -> index }) { _, (index, row) ->
                     val (label, page, depth) = row
                     val hasChildren = index + 1 < outlineRows.size && outlineRows[index + 1].third > depth
@@ -1743,80 +1778,130 @@ private fun PdfReader(
                         },
                     )
                 }
-            }
-            // Reading mode (user request 2026-11-15): scroll is the DEFAULT —
-            // iOS's PDFView is .singlePageContinuous always, so continuous
-            // scroll is its only native mode — and the switch restores the
-            // one-page reader (the one that carries pinch-zoom).
-            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            ListItem(
-                headlineContent = { Text("Continuous scroll") },
-                supportingContent = {
-                    Text(
-                        "Pages flow in one column — the iOS reader's native mode. " +
-                            "Off: one page at a time, with pinch-zoom."
+                item {
+                    // Reading mode (user request 2026-11-15): scroll is the DEFAULT —
+                    // iOS's PDFView is .singlePageContinuous always, so continuous
+                    // scroll is its only native mode — and the switch restores the
+                    // one-page reader (the one that carries pinch-zoom).
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    ListItem(
+                        headlineContent = { Text("Continuous scroll") },
+                        supportingContent = {
+                            Text(
+                                "Pages flow in one column — the iOS reader's native mode. " +
+                                    "Off: one page at a time, with pinch-zoom."
+                            )
+                        },
+                        trailingContent = {
+                            Switch(checked = scrollMode.value, onCheckedChange = { setScrollMode(it) })
+                        },
                     )
-                },
-                trailingContent = {
-                    Switch(checked = scrollMode.value, onCheckedChange = { setScrollMode(it) })
-                },
-            )
+                }
             // R5: the per-book Force-OCR toggle (iOS Book.forceOCR) lives in
             // the PDF Contents sheet — the one surface where it is readable
             // next to the page map it changes. Flipping it invalidates the
             // cached chapter text (the VM owns that).
             if (book.format == Book.FORMAT_PDF) {
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                var forceOcr by remember(book.id) { mutableStateOf(book.forceOCR) }
-                ListItem(
-                    headlineContent = { Text("Force OCR") },
-                    supportingContent = {
-                        Text(
-                            if (book.pdfIsScanned) "Scanned — text is recognized from page images"
-                            else "Recognize every page, even where a text layer exists"
-                        )
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = forceOcr,
-                            onCheckedChange = {
-                                forceOcr = it
-                                vm.setBookForceOcr(book.id, it)
-                            },
-                        )
-                    },
-                )
+                item {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    ListItem(
+                        headlineContent = { Text("Force OCR") },
+                        supportingContent = {
+                            Text(
+                                if (book.pdfIsScanned) "Scanned — text is recognized from page images"
+                                else "Recognize every page, even where a text layer exists"
+                            )
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = forceOcr,
+                                onCheckedChange = {
+                                    forceOcr = it
+                                    vm.setBookForceOcr(book.id, it)
+                                },
+                            )
+                        },
+                    )
+                }
+                // The OCR models' row lives HERE as well as in Settings:
+                // this is where "is this document a scan?" is asked, and the
+                // answer is "yes" only if a recogniser is installed.
+                item {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    com.speechnotes.app.ui.settings.OcrModelRow(vm)
+                }
+                // Run the recognition NOW — for a book whose pages already
+                // have a text layer too. Twelve pages at a time, stoppable,
+                // and each page's text is cached so the speech path never
+                // pays for it again. Turning Force OCR on starts the same
+                // run by itself.
+                item {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                    val runProgress = ocrProgress
+                    ListItem(
+                        headlineContent = { Text("Recognize pages now") },
+                        supportingContent = {
+                            Text(
+                                if (runProgress != null) {
+                                    runProgress.label()
+                                } else {
+                                    "Reads every page in batches of " +
+                                        "${com.speechnotes.app.ocr.OcrJob.BATCH_PAGES}" +
+                                        " — the text is kept for every future read"
+                                }
+                            )
+                        },
+                        trailingContent = {
+                            when (com.speechnotes.app.ocr.OcrJob.actionFor(runProgress)) {
+                                com.speechnotes.app.ocr.OcrJob.Action.START -> Button(
+                                    onClick = { vm.startBookOcr(book) },
+                                ) { Text("Start") }
+                                com.speechnotes.app.ocr.OcrJob.Action.RESUME -> Button(
+                                    onClick = { vm.startBookOcr(book) },
+                                ) { Text("Resume") }
+                                com.speechnotes.app.ocr.OcrJob.Action.RERUN -> Button(
+                                    onClick = { vm.rerunBookOcr(book) },
+                                ) { Text("Re-run") }
+                                com.speechnotes.app.ocr.OcrJob.Action.STOP -> TextButton(
+                                    onClick = { vm.stopBookOcr() },
+                                ) { Text("Stop") }
+                            }
+                        },
+                    )
+                }
             }
             // PDF-COPY (audit A3): a PDF's pages are bitmaps — the page
             // surface has no selectable text, so the reader offers no way
             // to copy a PDF's words. This row copies the current chapter's
             // text instead (the embedded text layer, or OCR when there is
             // none) — the same extraction the speech path uses.
-            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            var copyStatus by remember(book.id) { mutableStateOf<String?>(null) }
-            val copyScope = androidx.compose.runtime.rememberCoroutineScope()
-            ListItem(
-                headlineContent = { Text("Copy chapter text") },
-                supportingContent = {
-                    Text(
-                        copyStatus ?: "Copies the words of the chapter you're on — PDF pages are images.",
-                        color = if (copyStatus != null) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                modifier = Modifier.clickable {
-                    val chapter = book.chapters.indexOfFirst { pageIndex in it.startPage..it.endPage }
-                    copyStatus = "Copying…"
-                    copyScope.launch {
-                        copyStatus = vm.copyChapterText(book, if (chapter >= 0) chapter else 0)
-                    }
-                },
-            )
+            item {
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                ListItem(
+                    headlineContent = { Text("Copy chapter text") },
+                    supportingContent = {
+                        Text(
+                            copyStatus ?: "Copies the words of the chapter you're on — PDF pages are images.",
+                            color = if (copyStatus != null) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        val chapter = book.chapters.indexOfFirst { pageIndex in it.startPage..it.endPage }
+                        copyStatus = "Copying…"
+                        copyScope.launch {
+                            copyStatus = vm.copyChapterText(book, if (chapter >= 0) chapter else 0)
+                        }
+                    },
+                )
+                }
+            }
         }
     }
 }
 
 // MARK: - Audio
+
 
 /**
  * The audiobook reader BINDS to the app-level [com.speechnotes.app.speech.AudioBookPlayer]
@@ -2123,4 +2208,38 @@ private fun formatClock(ms: Long): String {
     val m = (totalSeconds % 3600) / 60
     val s = totalSeconds % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+/**
+ * The recognition run's line: where it is, and the Stop that ends it.
+ *
+ * A book of scans is minutes of work, so the run has to be VISIBLE and
+ * STOPPABLE — a silent minute-long wait is indistinguishable from a hang.
+ * The pages already read stay cached, so a Stop loses nothing.
+ */
+@Composable
+private fun OcrProgressStrip(
+    progress: com.speechnotes.app.ocr.OcrJob.Progress,
+    onStop: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                progress.label(),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            LinearProgressIndicator(
+                progress = { progress.fraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            )
+        }
+        TextButton(onClick = onStop) { Text("Stop") }
+    }
 }

@@ -8,6 +8,35 @@ Waydroid adb IP is read from `waydroid status` each session.
 
 ## Current Phase
 
+**2026-12-11 — RAPID OCR IS IN (branch `feature/rapid-ocr-readalong`).**
+The app's OCR now reads pages with the SAME graphs speechnotes-linux reads
+them with — PP-OCRv4 detection, PP-OCRv5 English recognition, PP-OCRv4
+Chinese as the CJK fallback — ported file for file from the Linux app's OCR
+`ModelSet` (`crates/sn-tts/src/manager.rs`, engine "ocr"). They hang off
+the Models page like every other downloadable model; while they are missing
+the readers fall back to ML Kit, so nothing is ever unreadable.
+
+Three surfaces came with it, all asked for by the user:
+
+- **Note-PDF imports recognize by DEFAULT.** A scanned note PDF is
+  recognized on the way in — no option, no button, iOS's behaviour. A note
+  whose pages have no text layer comes in as text.
+- **A book's OCR is a CHOICE, and it is stoppable.** "Force OCR" (the
+  per-book toggle) and "Recognize pages now" live in the PDF reader's
+  Contents sheet next to the models row. The run goes TWELVE pages at a
+  time, publishes where it is, and can be stopped at any page: what was
+  read stays cached, and the button turns into "Resume".
+- **The Contents sheet scrolls.** The OCR rows used to sit below the fold
+  of a sheet that could not scroll (the outline was a fixed list with the
+  settings stacked under it) — the swipe that should scroll simply closed
+  the sheet. One list now, and every row is reachable.
+
+**Waydroid evidence:** the 14-page scanned fixture was recognized in ~7 s
+end to end (RapidOCR; the old engine took minutes and read it badly). On a
+60-page scan: Stop at page 22 → the strip vanished, the row said
+"Recognized 22 of 60 pages" with **Resume**, and Resume continued at page
+24 — the cached pages were kept. 522/522 JVM tests green.
+
 **2026-11-19 — NANO EDGE TTS IS IN.** nano-edge-tts (drmhse's distilled
 Kokoro decoder behind Kokoro's own text side, ~157 MB, Apache-2.0) is the
 app's 6th engine — forked from speechnotes-linux `sn-tts/src/nano_edge.rs`
@@ -80,6 +109,34 @@ state**. No code landed, no unit, no commit. Device/adb notes in Session
 Handover ("HARRY1 CLOSE-OUT").
 
 ## User Feedback Pending
+
+0. **2026-12-11 — RAPID OCR (user: "use the same engines [as]
+   speechnotes-linux… the current ocr model for speechnotes android is very
+   slow and very poor"; "force ocr should work in books, in notes when i
+   import a pdf, by default OCR should be done on that book I import into
+   notes"; "not every page 12(or your specific recomendation) at a time is
+   enough"; "we should also be able to stop it mid ocr r something";
+   "force ocr should not be a button or option in note-pdf imports, but
+   scanned note-pdf imports should undergo that OCR by default — basically
+   replicate what ios does"): DONE on branch
+   `feature/rapid-ocr-readalong`** — RapidOCR (PP-OCRv4 det + PP-OCRv5
+   English rec + Chinese fallback) is the reader; note-PDF imports
+   recognize by default with no option anywhere in the note flow; a book's
+   OCR is a choice in the PDF Contents sheet, twelve pages at a time, with a
+   working mid-run Stop and a Resume that keeps the pages it read.
+   Evidence and the remaining asks are under Completed Units.
+
+0b. **2026-12-11 — READ-ALONG IN BOOKS + FAST CHAPTER ADVANCE (user: "add
+   the read along button to books as well, which moves and keeps track of
+   the tts sentence being read… make sure that even in notes it moves with
+   the tts… it should also always stay visible and should not have to be
+   scrolled down to for me to see the sentence being read"; "the automatic
+   jump/ move to next page/chapter takes very long" — while "the full stop
+   is not rushed its okay as it is"): OPEN.** Read-along exists for NOTES
+   (a "Read-along: off" toggle in the note reader) and the PDF surface has
+   a read-along layer, but BOOKS have no read-along BUTTON and no
+   always-visible current sentence. The automatic page/chapter advance is
+   still slow. NEXT UNIT.
 
 0. **2026-12-01/02 — PROGRESS-INDICATORS (user: "downloads and anything like
    sending with bookdrop… just verify that all that stuff has a progress
@@ -415,6 +472,40 @@ commit, `git push` after verify, and NO machine identifiers in any file.
 **Release: v0.1.0 (prerelease)** — tag + notes + x86_64/arm64 release APKs.
 
 ## In Flight / Last Push
+
+- **RAPID-OCR-1 + FORCE-OCR-2 + SHEET-SCROLL: COMPLETE (2026-12-11) —
+  branch `feature/rapid-ocr-readalong`, 522/522 green, x86_64 split APK
+  rebuilt + installed on Waydroid + exercised.**
+  - New package `com.speechnotes.app.ocr` — `RapidOcr` (the three graphs),
+    `RgbImage`, `OcrText` (line joining + the tensor flattener), `OcrJob`
+    (the run's shape: batches, progress, the one button's job), `OcrResize`
+    (the scale a page is rasterised at), `OcrGeometry` (the detector's
+    boxes → lines), `OcrEngine` (THE one OCR door: RapidOCR first, ML Kit
+    behind it).
+  - `ModelFiles.ocr` — the Linux OCR ModelSet, file for file; `ModelManager`
+    downloads/removes it with the same retry machinery the speech models
+    use; `AppFiles.ocrDir` + `AppFiles.bookOcrPageFile` (the per-page
+    cache) keep everything under `filesDir`.
+  - `OcrEngine.recognize` is the single door: RapidOCR when the models are
+    installed, ML Kit otherwise, and ML Kit once more for a page RapidOCR
+    could not read (the graphs disagree on photographs more often than on
+    scans).
+  - Note-PDF import (`pdfNoteText`) recognizes a text-less PDF by DEFAULT —
+    no option in the note flow, iOS's behaviour.
+  - Book OCR: "Force OCR" + "Recognize pages now" + the models row in the
+    PDF Contents sheet; twelve pages a batch; the reader shows a live
+    strip with a Stop; Stop keeps what was read; Resume continues; a
+    finished run offers "Re-run" (the pages are read again from scratch).
+  - The Contents sheet is ONE scrolling list now — the OCR rows were
+    unreachable below the fold before (the swipe closed the sheet).
+  - **A REAL ORT BUG the pass exposed:** ORT-Android 1.30 returns a
+    rank-4 detector output as a nested `float[][][][]`, not the flat
+    `float[]`/`FloatBuffer` older versions gave. `OcrText.tensorFloats`
+    flattens either shape; five JVM tests pin it.
+  - Device evidence: 14-page scanned PDF recognized in ~7 s; 60-page scan
+    stopped at page 22 ("Recognized 22 of 60 pages" + Resume) and resumed
+    at page 24; the note-PDF import came in as text with no option
+    anywhere in the flow; the mid-import Stop leaves no note behind.
 
 - **PROGRESS-INDICATORS + FILE-PICKER-1: COMPLETE (2026-12-02) — one unit,
   476/476 green, both split APKs rebuilt + x86_64 installed + exercised.**
@@ -2211,6 +2302,49 @@ commit, `git push` after verify, and NO machine identifiers in any file.
   a container restart also clears it (app data survives, per Ron's note).
 
 ## Completed Units
+
+- **2026-12-11 — Unit RAPID-OCR-1 + FORCE-OCR-2 + SHEET-SCROLL — DONE
+  (Waydroid-verified; 522/522 JVM green, x86_64 split APK rebuilt,
+  installed + exercised; branch `feature/rapid-ocr-readalong`).**
+  The user's ask: "use the same engines [as] speechnotes-linux… the current
+  ocr model for speechnotes android is very slow and very poor"; "force ocr
+  should work in books, in notes when i import a pdf, by default OCR should
+  be done on that book I import into notes"; "not every page 12(or your
+  specific recomendation) at a time is enough"; "we should also be able to
+  stop it mid ocr r something"; "force ocr should not be a button or option
+  in note-pdf imports, but scanned note-pdf imports should undergo that OCR
+  by default — basically replicate what ios does".
+  What landed:
+  1. **RapidOCR in.** PP-OCRv4 detection + PP-OCRv5 English recognition +
+     PP-OCRv4 Chinese fallback, ported from speechnotes-linux's OCR
+     ModelSet. The English graph is the point: the Chinese one welds an
+     English line into one run ("Growthrateisnearlyequalinmales"). Model
+     files hang off the Models page; ML Kit stays behind them as the
+     fallback, so a missing model never makes a page unreadable.
+  2. **The ORT carrier bug.** ORT-Android 1.30 hands back a rank-4 output
+     as a nested `float[][][][]`; older versions gave a flat buffer.
+     `OcrText.tensorFloats` accepts every shape; 5 tests pin it.
+  3. **Note-PDF imports recognize by default** — a text-less PDF comes in
+     as a note with its text; there is NO Force-OCR option anywhere in the
+     note flow (device-verified: 1148/1162-word notes from the scanned
+     fixture, with no button to press).
+  4. **A book's OCR is a choice, twelve pages at a time, stoppable.**
+     "Force OCR" and "Recognize pages now" live in the PDF Contents sheet.
+     The run publishes its place, the reader shows a live strip with a
+     Stop, Stop keeps the pages it read, Resume continues from there, and
+     a finished run offers "Re-run" (read again from scratch). The button's
+     job is a pure rule (`OcrJob.actionFor`) with five JVM tests.
+  5. **The Contents sheet scrolls.** The OCR rows sat below the fold of a
+     sheet that could not scroll — the swipe closed the sheet instead, so
+     the whole Force-OCR surface was unreachable on a short screen. One
+     scrolling list now.
+  Device evidence (Waydroid, x86_64 APK): the 14-page scanned fixture
+  recognized in ~7 s (the old engine took minutes and read it badly); on a
+  60-page scan, Stop at page 22 removed the strip at once and left
+  "Recognized 22 of 60 pages" with **Resume**, and Resume continued at
+  page 24 — the cached pages were kept.
+  Next unit: RAL-2 (read-along in books + the always-visible sentence) and
+  the chapter/page advance timing.
 
 - **2026-12-02 — Unit PROGRESS-INDICATORS (+ FILE-PICKER-1) — DONE
   (Waydroid-verified; 476/476 green, both split APKs rebuilt, x86_64

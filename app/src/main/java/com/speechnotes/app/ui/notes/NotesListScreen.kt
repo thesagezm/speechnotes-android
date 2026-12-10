@@ -199,6 +199,16 @@ fun NotesListScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        // Stoppable mid-OCR, like the book run: a scan is a
+                        // second a page and the wait must have a way out.
+                        // Cancelling keeps the import's text box — the walk
+                        // throws and the pages already read are simply not
+                        // imported.
+                        TextButton(
+                            onClick = { vm.stopNoteImport() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(28.dp),
+                        ) { Text("Stop", style = MaterialTheme.typography.labelSmall) }
                     }
                 }
             }
@@ -301,8 +311,10 @@ fun NotesListScreen(
 
     // Import text files into notes (iOS ImportService parity): txt / md / pdf
     // pick a note text from the system file picker. PDFs run the native-text
-    // + ML Kit OCR walk (R4) — scanned pages are recognized into editable
-    // note text with progress shown in the top bar (vm.noteOcrProgress).
+    // + recognition walk (R4) — scanned pages are recognized into editable
+    // note text automatically (no option, exactly as iOS does it) with
+    // progress shown in the top bar (vm.noteOcrProgress) and a Stop beside
+    // it while the walk is running.
     val fileImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -310,8 +322,7 @@ fun NotesListScreen(
             vm.appScope.launch {
                 val imported = vm.importNoteFrom(uri)
                 if (imported != null) {
-                    val added = vm.addNoteFromText(imported.text)
-                    if (!added) Unit
+                    vm.addNoteFromText(imported.text)
                     if (imported.ocrPages > 0) {
                         vm.showToast("Recognized ${imported.ocrPages} scanned page(s) into \"${imported.name}\".")
                     } else if (imported.text.isBlank()) {

@@ -81,6 +81,15 @@ class ModelManager(private val context: Context) {
     private val _nanoEdgeState = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded)
     val nanoEdgeState: StateFlow<DownloadState> = _nanoEdgeState.asStateFlow()
 
+    /**
+     * The RapidOCR models (the page detector + the English recogniser + the
+     * CJK fallback). Not a speech engine — it hangs off the Models page like
+     * every other downloadable model, and the PDF/note readers fall back to
+     * ML Kit while it is missing.
+     */
+    private val _ocrState = MutableStateFlow<DownloadState>(DownloadState.NotDownloaded)
+    val ocrState: StateFlow<DownloadState> = _ocrState.asStateFlow()
+
     /** Called on the main thread when any model becomes ready. */
     var onReady: (() -> Unit)? = null
 
@@ -93,6 +102,11 @@ class ModelManager(private val context: Context) {
         _supertonicState.value = stateFor(EngineKind.SUPERTONIC)
         _phononState.value = stateFor(EngineKind.PHONON)
         _nanoEdgeState.value = stateFor(EngineKind.NANO_EDGE)
+        _ocrState.value = if (ModelFiles.isValid(ModelFiles.ocr)) {
+            DownloadState.Ready
+        } else {
+            DownloadState.NotDownloaded
+        }
     }
 
     fun stateFor(engine: EngineKind): DownloadState {
@@ -153,6 +167,46 @@ class ModelManager(private val context: Context) {
                 (entry.name.contains("tokenizer") || entry.name.contains("voices"))
             if (!sharedKokoroFile) runCatching { file.delete() }
         }
+        refreshStates()
+    }
+
+    /**
+     * Downloads the RapidOCR set (the page detector, the English recogniser
+     * and its class list, the CJK fallback). The same retry/resume machinery
+     * the speech models use — the OCR graphs are ~24 MB, so a flaky link
+     * costs one chunk instead of the whole set.
+     */
+    fun startOcrDownload(scope: kotlinx.coroutines.CoroutineScope) {
+        val set = ModelFiles.ocr
+        val state = _ocrState
+        if (state.value is DownloadState.Downloading) return
+        state.value = DownloadState.Downloading(0.0)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { downloadSet(set, state) }
+            when (result) {
+                is DownloadResult.Ok -> {
+                    state.value = DownloadState.Ready
+                    onReady?.invoke()
+                }
+                is DownloadResult.Error -> {
+                    LogStore.error("ModelManager: the OCR models failed to download — ${result.message}")
+                    state.value = DownloadState.Failed(result.message)
+                }
+            }
+        }
+    }
+
+    /** Whether the RapidOCR models are installed and usable. */
+    fun isOcrReady(): Boolean = _ocrState.value is DownloadState.Ready
+
+    /** Removes the OCR models — the directory is theirs outright. */
+    fun deleteOcrModels() {
+        ModelFiles.ocr.files.forEach { entry ->
+            runCatching { File(ModelFiles.ocr.directory, entry.name).delete() }
+        }
+        // The loaded graphs go with the files: a deleted set must not keep
+        // costing memory, and a re-downloaded set must be read afresh.
+        com.speechnotes.app.ocr.RapidOcr.reset()
         refreshStates()
     }
 

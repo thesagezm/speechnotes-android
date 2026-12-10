@@ -20,7 +20,8 @@ object ModelFiles {
     )
 
     data class ModelSet(
-        val engine: EngineKind,
+        /** The speech engine this set belongs to — null for a non-speech set (OCR). */
+        val engine: EngineKind?,
         val directory: File,
         val files: List<Entry>,
     )
@@ -220,13 +221,60 @@ object ModelFiles {
         EngineKind.SYSTEM -> null
     }
 
+    /**
+     * RapidOCR's model set — the OCR graphs behind the PDF/note readers,
+     * ported file for file from speechnotes-linux's OCR ModelSet
+     * (crates/sn-tts/src/manager.rs, engine "ocr").
+     *
+     * The English recogniser is the point of the set: PP-OCRv4's Chinese
+     * graph reads a line of English welded into one run
+     * ("Growthrateisnearlyequalinmales") because it has no English
+     * word-spacing behaviour, so the English pages were read by
+     * PP-OCRv5's own mobile recogniser, whose class list rides in the
+     * official deployment config. The Chinese graph stays as the CJK
+     * fallback — it carries its own class list in the graph's `character`
+     * metadata.
+     *
+     * Not a speech engine: the set hangs off the Models page like every
+     * other downloadable model, but it never appears in the speech picker.
+     */
+    val ocr: ModelSet = ModelSet(
+        engine = null,
+        directory = AppFiles.ocrDir,
+        files = listOf(
+            Entry(
+                "ch_PP-OCRv4_det_infer.onnx",
+                "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx",
+                4_000_000L,
+            ),
+            Entry(
+                "ch_PP-OCRv4_rec_infer.onnx",
+                "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx",
+                10_000_000L,
+            ),
+            Entry(
+                "en_PP-OCRv5_mobile_rec_infer.onnx",
+                "https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+                7_000_000L,
+            ),
+            Entry(
+                "en_PP-OCRv5_mobile_rec_config.json",
+                "https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec/resolve/main/config.json",
+                9_000L,
+            ),
+        ),
+    )
+
     fun isValid(engine: EngineKind): Boolean {
         val set = setFor(engine) ?: return false
-        return set.files.all { entry ->
-            val file = File(set.directory, entry.name)
-            file.isFile && file.length() >= entry.minBytes &&
-                (entry.maxBytes == null || file.length() <= entry.maxBytes)
-        }
+        return isValid(set)
+    }
+
+    /** Whether every file of a set exists at min size. */
+    fun isValid(set: ModelSet): Boolean = set.files.all { entry ->
+        val file = File(set.directory, entry.name)
+        file.isFile && file.length() >= entry.minBytes &&
+            (entry.maxBytes == null || file.length() <= entry.maxBytes)
     }
 
     /**

@@ -20,6 +20,8 @@ import com.speechnotes.app.ui.theme.AppearanceMode
 import com.speechnotes.app.ui.theme.ReaderTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1691,6 +1693,11 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
      * R5: the per-book Force-OCR toggle (iOS Book.forceOCR). Flipping it
      * invalidates the cached chapter text — it was extracted under the old
      * OCR policy, and stale text would be worse than re-OCRing.
+     *
+     * Turning it ON also starts the recognition run: iOS re-extracts on
+     * the next play, Android can do better — the pages are recognized in
+     * the background, in batches, with progress and a Stop, so the first
+     * play is instant instead of waiting for the recognizer.
      */
     fun setBookForceOcr(bookId: String, enabled: Boolean) {
         val book = books.book(bookId) ?: return
@@ -1702,8 +1709,12 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
                     com.speechnotes.app.logic.AppFiles.bookSpeechOffsetsFile(bookId, i).delete()
                 }
             }
+            if (enabled) startBookOcr(book)
         }
-        showToast(if (enabled) "Force OCR on — pages will be recognized" else "Force OCR off — native text layer used when present")
+        showToast(
+            if (enabled) "Force OCR on — every page is recognized"
+            else "Force OCR off — native text layer used when present",
+        )
     }
 
     /** Extracts one chapter's speech text (EPUB from the zip, PDF via PdfText). */
@@ -1714,7 +1725,7 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
                 if (cached.isFile && cached.length() > 0) return@withContext cached.readText()
                 val chapter = book.chapters.getOrNull(chapterIndex) ?: return@withContext null
                 val original = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, originalExtension(book))
-                val zip = com.speechnotes.app.logic.ZipReader.parse(original.readBytes()) ?: return@withContext null
+                val zip = epubArchive(book.id, original) ?: return@withContext null
                 val text = zip.text(chapter.href ?: return@withContext null)?.let { com.speechnotes.app.logic.XhtmlText.plainText(it) }
                 if (text.isNullOrBlank()) null else {
                     runCatching { cached.parentFile?.mkdirs(); cached.writeText(text) }
@@ -1724,50 +1735,31 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
             Book.FORMAT_PDF -> {
                 val cached = com.speechnotes.app.logic.AppFiles.bookSpeechTextFile(book.id, chapterIndex)
                 if (cached.isFile && cached.length() > 0) return@withContext cached.readText()
-                val original = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, originalExtension(book))
-                // R5 (iOS PdfSpeechText parity): Force-OCR skips the native
-                // extraction entirely — every page comes from recognition.
-                if (book.forceOCR) {
-                    val chapter = book.chapters.getOrNull(chapterIndex)
-                    val ocr = chapter?.let { ocrChapterPages(original, it.startPage, it.endPage) }
-                    if (!ocr.isNullOrBlank()) {
-                        markBookScanned(book)
-                        runCatching { cached.parentFile?.mkdirs(); cached.writeText(ocr) }
-                        ocr
-                    } else null
-                } else {
-                val source = PdfPageSource(original)
-                val pdfChapters = book.chapters.map { com.speechnotes.app.logic.PdfText.PdfChapter(it.label, it.startPage, it.endPage) }
-                val result = com.speechnotes.app.logic.PdfText.chapterText(source, pdfChapters, chapterIndex)
-                val extracted = result?.first
-                if (!extracted.isNullOrBlank()) {
-                    // Persist the page map alongside the text — "start
-                    // reading from the page I'm on" reads it back later.
-                    runCatching {
-                        com.speechnotes.app.logic.AppFiles.bookSpeechOffsetsFile(book.id, chapterIndex)
-                            .parentFile?.mkdirs()
-                        com.speechnotes.app.logic.AppFiles.bookSpeechOffsetsFile(book.id, chapterIndex)
-                            .writeText(org.json.JSONArray().apply {
-                                result.second.forEach { (p, o) ->
-                                    put(org.json.JSONObject().put("page", p).put("offset", o))
-                                }
-                            }.toString())
-                    }
-                    runCatching { cached.parentFile?.mkdirs(); cached.writeText(extracted) }
-                    return@withContext extracted
-                }
-                // Scanned PDF: no embedded text layer → OCR the chapter's
-                // pages with ML Kit and cache the result (iOS OCR parity).
-                // This ALSO stamps pdfIsScanned — the shelf's "Scanned — OCR"
-                // badge — once the book is known to be a scan.
                 val chapter = book.chapters.getOrNull(chapterIndex) ?: return@withContext null
-                val ocr = ocrChapterPages(original, chapter.startPage, chapter.endPage)
-                if (!ocr.isNullOrBlank()) {
-                    markBookScanned(book)
-                    runCatching { cached.parentFile?.mkdirs(); cached.writeText(ocr) }
-                    ocr
-                } else null
+                // Per page, iOS's rule (PdfOCR.shouldOCR): the native text
+                // layer, unless the page needs recognition — no text layer,
+                // a watermark-thin one, or Force-OCR. The old shape tried
+                // the WHOLE chapter natively and only then OCR'd the whole
+                // chapter, so a scan paid for every page at the moment the
+                // narration moved on.
+                val result = pdfChapterPages(book, chapter.startPage, chapter.endPage, book.forceOCR)
+                val text = result?.first
+                if (text.isNullOrBlank()) return@withContext null
+                // Persist the page map alongside the text — "start reading
+                // from the page I'm on" reads it back later.
+                runCatching {
+                    com.speechnotes.app.logic.AppFiles.bookSpeechOffsetsFile(book.id, chapterIndex)
+                        .parentFile?.mkdirs()
+                    com.speechnotes.app.logic.AppFiles.bookSpeechOffsetsFile(book.id, chapterIndex)
+                        .writeText(org.json.JSONArray().apply {
+                            result.second.forEach { (p, o) ->
+                                put(org.json.JSONObject().put("page", p).put("offset", o))
+                            }
+                        }.toString())
                 }
+                runCatching { cached.parentFile?.mkdirs(); cached.writeText(text) }
+                if (book.forceOCR) markBookScanned(book)
+                text
             }
             else -> if (com.speechnotes.app.logic.DocFamily.isDocumentExtension(book.format)) {
                 // Headless doc formats: the parsed BookDoc's chapters ARE the
@@ -1812,50 +1804,246 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
 
     /** The on-disk extension of a book's original file (m4b/m4a/mp4/mp3 share the audio folder). */
     /**
-     * ML Kit text recognition over a PDF page range. Renders each page to a
-     * bitmap (PdfBox) and runs the recognizer synchronously — the caller is
-     * already on the IO dispatcher, and chapters are a handful of pages.
+     * One PDF chapter's speech text, page by page.
+     *
+     * The native text layer is used unless the page needs recognition
+     * (iOS's `PdfOCR.shouldOCR` rule, owned by [PdfOcrMerge]); a page that
+     * needs recognition is read by [com.speechnotes.app.ocr.OcrEngine] and
+     * CACHED per page, so the next time the narration comes to that page
+     * the text is already there. That cache is the difference between a
+     * chapter advance that takes a second and one that takes a minute.
+     *
+     * The render scale is the detector's own (the short side lands at 736 px
+     * or more, the long side never passes 2000 px), so the page is rasterised
+     * once, at the size the reader wants it. The old fixed 2× render fed a
+     * 1190×1684 bitmap to a recogniser that then resized it anyway.
      */
-    private suspend fun ocrChapterPages(file: File, startPage: Int, endPage: Int): String? {
+    private suspend fun pdfChapterPages(
+        book: Book,
+        startPage: Int,
+        endPage: Int,
+        forceOcr: Boolean,
+    ): Pair<String, List<com.speechnotes.app.logic.PdfText.PdfPageOffset>>? {
         return withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
-                val textRecognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
-                    com.google.mlkit.vision.text.latin.TextRecognizerOptions.Builder().build(),
-                )
-                val doc = com.tom_roush.pdfbox.pdmodel.PDDocument.load(file)
-                val recognitions = ArrayList<kotlinx.coroutines.Deferred<com.google.mlkit.vision.text.Text>>()
+            val original = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, originalExtension(book))
+            if (!original.isFile) return@withContext null
+            val doc = runCatching { com.tom_roush.pdfbox.pdmodel.PDDocument.load(original) }.getOrNull()
+                ?: return@withContext null
+            try {
+                val renderer = com.tom_roush.pdfbox.rendering.PDFRenderer(doc)
+                val source = PdfPageSource(original, doc)
+                val out = StringBuilder()
+                val offsets = ArrayList<com.speechnotes.app.logic.PdfText.PdfPageOffset>()
                 for (page in startPage..endPage) {
                     if (page !in 0 until doc.numberOfPages) continue
-                    val bitmap = runCatching {
-                        // iOS Vision parity: 2× render (the 1.6 the old code
-                        // used starves ML Kit on small body text), and the
-                        // result is fed to the recognizer as-is — no
-                        // language-correction pass on either platform.
-                        com.tom_roush.pdfbox.rendering.PDFRenderer(doc).renderImage(page, 2.0f)
-                    }.getOrNull() ?: continue
-                    val image = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
-                    // ML Kit exposes a Task API; bridge it with a CompletableDeferred.
-                    val deferred = kotlinx.coroutines.CompletableDeferred<com.google.mlkit.vision.text.Text>()
-                    textRecognizer.process(image)
-                        .addOnSuccessListener { deferred.complete(it) }
-                        .addOnFailureListener { deferred.completeExceptionally(it) }
-                    recognitions.add(deferred)
+                    val native = runCatching {
+                        com.speechnotes.app.logic.PdfText.pageText(source, page)
+                    }.getOrDefault("")
+                    val pageText = if (PdfOcrMerge.pageNeedsOcr(native, forceOcr)) {
+                        readCachedOcrPage(book.id, page)
+                            ?: ocrPageNow(doc, renderer, page)?.also {
+                                writeCachedOcrPage(book.id, page, it)
+                            }
+                            ?: ""
+                    } else {
+                        native
+                    }
+                    if (pageText.isBlank()) continue
+                    offsets.add(com.speechnotes.app.logic.PdfText.PdfPageOffset(page, out.length))
+                    if (out.isNotEmpty()) out.append("\n\n")
+                    out.append(pageText.trim())
                 }
-                val sb = StringBuilder()
-                recognitions.forEach { deferred ->
-                    runCatching { deferred.await() }.getOrNull()?.let { sb.append(it.text).append("\n") }
-                }
-                doc.close()
-                val text = sb.toString().trim()
-                if (text.isBlank()) null else text
-            }.getOrNull()
+                if (out.isEmpty()) null else out.toString() to offsets
+            } finally {
+                runCatching { doc.close() }
+            }
         }
+    }
+
+    /**
+     * One page, rendered and recognized. The bitmap is always recycled —
+     * a 2000 px page is 12 MB, and a chapter walk would otherwise leave a
+     * dozen of them for the collector.
+     */
+    private suspend fun ocrPageNow(
+        doc: com.tom_roush.pdfbox.pdmodel.PDDocument,
+        renderer: com.tom_roush.pdfbox.rendering.PDFRenderer,
+        page: Int,
+    ): String? {
+        val bitmap = runCatching {
+            renderer.renderImage(page, ocrRenderScale(doc, page))
+        }.getOrNull() ?: return null
+        return try {
+            com.speechnotes.app.ocr.OcrEngine.recognize(bitmap)?.trim()?.takeIf { it.isNotEmpty() }
+        } finally {
+            runCatching { bitmap.recycle() }
+        }
+    }
+
+    /** A page's recognized text, if a previous run already read it. */
+    private fun readCachedOcrPage(bookId: String, page: Int): String? {
+        val file = com.speechnotes.app.logic.AppFiles.bookOcrPageFile(bookId, page)
+        if (!file.isFile || file.length() == 0L) return null
+        return runCatching { file.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
+    /** Keeps a page's recognized text for the next reader of that page. */
+    private fun writeCachedOcrPage(bookId: String, page: Int, text: String) {
+        runCatching {
+            val file = com.speechnotes.app.logic.AppFiles.bookOcrPageFile(bookId, page)
+            file.parentFile?.mkdirs()
+            file.writeText(text)
+        }.onFailure {
+            LogStore.warn("BookOcr: page $page could not be cached — ${it.message}")
+        }
+    }
+
+    // MARK: - The OCR run over a book (FORCE-OCR-2)
+
+    private val _bookOcrProgress =
+        MutableStateFlow<com.speechnotes.app.ocr.OcrJob.Progress?>(null)
+
+    /** Where the recognition run is; null while no run is going on. */
+    val bookOcrProgress: StateFlow<com.speechnotes.app.ocr.OcrJob.Progress?> =
+        _bookOcrProgress.asStateFlow()
+
+    private var bookOcrJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Recognizes the book's pages in batches of twelve, caching each page's
+     * text, and publishes where it is so the reader can show a progress
+     * line and a Stop button.
+     *
+     * The run is the answer to "recognize every page, even where a text
+     * layer exists" (the Force-OCR choice): a whole book at once would
+     * hold the app for minutes with no way out, so the work is done in
+     * small batches and can be stopped at any page. Everything read so far
+     * is kept.
+     */
+    fun startBookOcr(book: Book) {
+        if (book.format != Book.FORMAT_PDF) return
+        if (bookOcrJob?.isActive == true) return
+        bookOcrJob = appScope.launch {
+            var stopped = false
+            try {
+                withContext(kotlinx.coroutines.Dispatchers.IO) { runBookOcr(book) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                stopped = true
+                throw e
+            } finally {
+                val progress = _bookOcrProgress.value
+                if (progress != null) {
+                    _bookOcrProgress.value = progress.copy(running = false)
+                }
+                if (stopped) showToast("OCR stopped — the pages read so far are kept")
+            }
+        }
+    }
+
+    /** Stops the run where it stands. The pages already read stay cached. */
+    fun stopBookOcr() {
+        val job = bookOcrJob ?: return
+        job.cancel()
+        bookOcrJob = null
+        showToast("OCR stopped — the pages read so far are kept")
+    }
+
+    /**
+     * Reads the book again from scratch — the finished run's button.
+     *
+     * "Resume" continues a stopped run and keeps what it read; "Re-run"
+     * throws the pages away and recognizes them anew, which is what you
+     * want after a run read the pages with the wrong model (or badly).
+     */
+    fun rerunBookOcr(book: Book) {
+        if (bookOcrJob?.isActive == true) return
+        clearCachedOcrPages(book.id)
+        _bookOcrProgress.value = null
+        startBookOcr(book)
+    }
+
+    /** Throws away a book's recognized pages. */
+    private fun clearCachedOcrPages(bookId: String) {
+        val dir = com.speechnotes.app.logic.AppFiles.bookOcrPageFile(bookId, 0).parentFile ?: return
+        runCatching { dir.listFiles()?.forEach { it.delete() } }
+            .onFailure { LogStore.warn("BookOcr: the cached pages could not be cleared — ${it.message}") }
+    }
+
+    /**
+     * The run itself: page by page, in batches, on the IO dispatcher.
+     * Every page is cached, so a stopped run continues where it stopped
+     * and a finished one makes every later read instant.
+     */
+    private suspend fun runBookOcr(book: Book) {
+        val original = com.speechnotes.app.logic.AppFiles.bookOriginalFile(book.id, originalExtension(book))
+        if (!original.isFile) {
+            showToast("That book's file is missing.")
+            return
+        }
+        val doc = runCatching { com.tom_roush.pdfbox.pdmodel.PDDocument.load(original) }.getOrNull()
+        if (doc == null) {
+            showToast("That PDF could not be opened.")
+            return
+        }
+        try {
+            val renderer = com.tom_roush.pdfbox.rendering.PDFRenderer(doc)
+            val total = doc.numberOfPages
+            var done = 0
+            _bookOcrProgress.value = com.speechnotes.app.ocr.OcrJob.Progress(0, total, running = true)
+            for (batch in com.speechnotes.app.ocr.OcrJob.batches(total)) {
+                // A Stop lands here: the cancellation throws and the pages
+                // already read stay on disk.
+                currentCoroutineContext().ensureActive()
+                for (page in batch) {
+                    currentCoroutineContext().ensureActive()
+                    if (readCachedOcrPage(book.id, page) == null) {
+                        val text = ocrPageNow(doc, renderer, page)
+                        if (!text.isNullOrBlank()) writeCachedOcrPage(book.id, page, text)
+                    }
+                    done++
+                    _bookOcrProgress.value =
+                        com.speechnotes.app.ocr.OcrJob.Progress(done, total, running = true)
+                }
+            }
+            LogStore.info("BookOcr: \"${book.title.take(40)}\" — $done pages recognized")
+            showToast("Recognized $done pages")
+        } finally {
+            runCatching { doc.close() }
+        }
+    }
+
+    /** The scale a page should be rasterised at for the OCR detector. */
+    private fun ocrRenderScale(doc: com.tom_roush.pdfbox.pdmodel.PDDocument, page: Int): Float {
+        val box = runCatching { doc.getPage(page).mediaBox }.getOrNull() ?: return 2f
+        return com.speechnotes.app.ocr.OcrResize.renderScaleFor(box.width, box.height)
     }
 
     private fun originalExtension(book: Book): String {
         val dir = com.speechnotes.app.logic.AppFiles.bookDirectory(book.id)
         val original = dir.listFiles()?.firstOrNull { it.name.startsWith("original.") } ?: return book.format
         return original.name.removePrefix("original.")
+    }
+
+    /**
+     * The open EPUB archive, one per book, kept for the session.
+     *
+     * Parsing an archive reads and inflates EVERY entry in it, so doing it
+     * per chapter meant the second chapter of a book cost a whole second
+     * re-parse of the file the first chapter had already parsed — and the
+     * reader showed that as a delay when the narration moved on. One parse
+     * per book, then the chapters are name lookups.
+     */
+    private val epubArchives = HashMap<String, com.speechnotes.app.logic.ZipReader>()
+
+    private fun epubArchive(bookId: String, file: File): com.speechnotes.app.logic.ZipReader? {
+        synchronized(epubArchives) {
+            epubArchives[bookId]?.let { return it }
+            val zip = runCatching {
+                com.speechnotes.app.logic.ZipReader.parse(file.readBytes())
+            }.getOrNull() ?: return null
+            epubArchives[bookId] = zip
+            return zip
+        }
     }
 
     // MARK: - Note import with OCR (R4 — iOS ImportService parity)
@@ -1868,17 +2056,41 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
     private val _noteOcrProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val noteOcrProgress: StateFlow<Pair<Int, Int>?> = _noteOcrProgress.asStateFlow()
 
-    /** A file imported into a note. [ocrPages] > 0 means ML Kit contributed. */
+    /** A file imported into a note. [ocrPages] > 0 means recognition contributed. */
     data class NoteImportResult(val name: String, val text: String, val ocrPages: Int)
+
+    private var noteImportJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Stops the note PDF walk where it stands — a scan costs a second a
+     * page and the user asked to be able to stop mid-OCR. Whatever the walk
+     * had already recognized is discarded: a note is one shot, and a note
+     * missing its last pages is worse than no note at all (the caller says
+     * so on screen).
+     */
+    fun stopNoteImport() {
+        val job = noteImportJob ?: return
+        job.cancel()
+        noteImportJob = null
+        _noteOcrProgress.value = null
+        showToast("Import stopped — nothing was added")
+    }
 
     /**
      * Import a picked file into a NOTE (iOS ImportService.importPdf parity):
      * text/office files decode as before; a PDF gets the native-text-per-
-     * page walk with ML Kit OCR filling pages whose text layer is absent or
-     * watermark-thin (PdfOcrMerge owns the decision — the CamScanner shape
-     * included), capped at the note-import numbers (150 pages / 1M chars /
-     * 25 OCR'd pages). Returns null when nothing survived — the caller
-     * toasts; failures are NEVER silent.
+     * page walk with the page recogniser filling pages whose text layer is
+     * absent or watermark-thin (PdfOcrMerge owns the decision — the
+     * CamScanner shape included), capped at the note-import numbers (150
+     * pages / 1M chars / 25 OCR'd pages). Returns null when nothing
+     * survived — the caller toasts; failures are NEVER silent.
+     *
+     * NO Force-OCR option here, by design (the user's instruction):
+     * recognition is automatic for the pages that need it, exactly as iOS
+     * does it. The user's choice to force OCR belongs to books, where a
+     * document is a long-lived thing and the choice is a property of the
+     * file — a note import is one shot and every page already goes through
+     * the recogniser when it should.
      */
     suspend fun importNoteFrom(uri: android.net.Uri): NoteImportResult? {
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1900,12 +2112,15 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
 
     /**
      * The PDF walk behind [importNoteFrom]: per page, take the native text
-     * layer, OCR it (ML Kit latin) when the layer is absent/thin or OCR is
-     * forced, and merge through [PdfOcrMerge]. Every page runs on the IO
-     * dispatcher; ML Kit is bridged with a suspend. Progress publishes per
-     * OCRed page.
+     * layer, recognize it when the layer is absent/thin, and merge through
+     * [PdfOcrMerge]. Every page runs on the IO dispatcher and the walk is
+     * cancellable — a scan costs a second a page and the user asked to be
+     * able to stop it mid-OCR, here as in books. Progress publishes per
+     * recognized page.
      */
     suspend fun pdfNoteText(bytes: ByteArray, fileName: String, forceOCR: Boolean = false): NoteImportResult? {
+        noteImportJob?.cancel()
+        noteImportJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val doc = runCatching { com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes) }.getOrNull()
                 ?: return@withContext null
@@ -1929,35 +2144,34 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
                 }
                 // Pass 2 — recognize the planned pages (cap-bounded). Native
                 // pages pass through untouched: OCR never duplicates them.
-                val recognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
-                    com.google.mlkit.vision.text.latin.TextRecognizerOptions.Builder().build(),
-                )
                 val renderer = com.tom_roush.pdfbox.rendering.PDFRenderer(doc)
                 val pages = ArrayList<com.speechnotes.app.logic.PdfOcrMerge.Page>(pageCount)
                 var ocrSpent = 0
-                try {
-                    for (page in 0 until pageCount) {
-                        if (!needsOcr[page]) {
-                            pages.add(PdfOcrMerge.Page(native[page]))
-                            continue
-                        }
-                        if (PdfOcrMerge.remainingOcrPages(ocrSpent) == 0) {
-                            // Past the OCR cap a scanned page is dropped: its
-                            // text layer is the watermark — appending that is
-                            // worse than dropping it (iOS rule).
-                            pages.add(PdfOcrMerge.Page(null))
-                            continue
-                        }
-                        val bitmap = runCatching { renderer.renderImage(page, 2.0f) }.getOrNull()
-                        val ocrText = if (bitmap == null) null else recognizeBitmap(recognizer, bitmap)
-                        if (!ocrText.isNullOrBlank()) ocrSpent++
-                        pages.add(
-                            PdfOcrMerge.Page(ocrText?.takeIf { it.isNotBlank() }, wasOcr = true)
-                        )
-                        _noteOcrProgress.value = ocrSpent to totalNeedingOcr
+                for (page in 0 until pageCount) {
+                    // Stoppable: the run keeps the pages it already read.
+                    currentCoroutineContext().ensureActive()
+                    if (!needsOcr[page]) {
+                        pages.add(PdfOcrMerge.Page(native[page]))
+                        continue
                     }
-                } finally {
-                    runCatching { recognizer.close() }
+                    if (PdfOcrMerge.remainingOcrPages(ocrSpent) == 0) {
+                        // Past the OCR cap a scanned page is dropped: its
+                        // text layer is the watermark — appending that is
+                        // worse than dropping it (iOS rule).
+                        pages.add(PdfOcrMerge.Page(null))
+                        continue
+                    }
+                    val bitmap = runCatching {
+                        renderer.renderImage(page, ocrRenderScale(doc, page))
+                    }.getOrNull()
+                    val ocrText = if (bitmap == null) null else {
+                        com.speechnotes.app.ocr.OcrEngine.recognize(bitmap).also { bitmap.recycle() }
+                    }
+                    if (!ocrText.isNullOrBlank()) ocrSpent++
+                    pages.add(
+                        PdfOcrMerge.Page(ocrText?.takeIf { it.isNotBlank() }, wasOcr = true)
+                    )
+                    _noteOcrProgress.value = ocrSpent to totalNeedingOcr
                 }
                 val merged = PdfOcrMerge.merge(
                     pages,
@@ -1976,17 +2190,6 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         }
     }
 
-    /** One ML Kit recognition over a bitmap, bridged off the Task API. */
-    private suspend fun recognizeBitmap(
-        recognizer: com.google.mlkit.vision.text.TextRecognizer,
-        bitmap: android.graphics.Bitmap,
-    ): String? = kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-        val image = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
-        recognizer.process(image)
-            .addOnSuccessListener { text -> cont.resume(text.text) { _ -> } }
-            .addOnFailureListener { cont.resume(null) { _ -> } }
-    }
-
     /**
      * OCR one image (the editor's photo-picker bytes) into note text — the
      * image lands as markdown AND its recognized text is offered to the
@@ -1996,13 +2199,10 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val bitmap = runCatching { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
                 .getOrNull() ?: return@withContext null
-            val recognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
-                com.google.mlkit.vision.text.latin.TextRecognizerOptions.Builder().build(),
-            )
             try {
-                recognizeBitmap(recognizer, bitmap)?.trim()?.takeIf { it.isNotEmpty() }
+                com.speechnotes.app.ocr.OcrEngine.recognize(bitmap)?.trim()?.takeIf { it.isNotEmpty() }
             } finally {
-                runCatching { recognizer.close() }
+                runCatching { bitmap.recycle() }
             }
         }
     }
@@ -2027,6 +2227,12 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
         if (isBookNarrating(book)) player.stop()
         audioBooks.stopIfPlaying(book)
         books.purge(book)
+        // The open archive goes with it — a re-import under a recycled id
+        // must read the new file, not this one.
+        synchronized(epubArchives) { epubArchives.remove(book.id) }
+        bookOcrJob?.cancel()
+        bookOcrJob = null
+        _bookOcrProgress.value = null
         showToast("Deleted for good")
     }
 
@@ -2279,6 +2485,16 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
 
     fun downloadModel(engine: EngineKind) = models.startDownload(engine, appScope)
 
+    /**
+     * Downloads the RapidOCR set (the page detector + the English
+     * recogniser + the CJK fallback). Not a speech engine — it hangs off the
+     * OCR surfaces (the PDF reader's sheet) and the Models card.
+     */
+    fun downloadOcrModels() = models.startOcrDownload(appScope)
+
+    /** Removes the OCR models — the directory is theirs outright. */
+    fun deleteOcrModels() = models.deleteOcrModels()
+
     fun isModelReady(engine: EngineKind): Boolean = models.isReadyCached(engine)
 
     fun refreshStorageUsage() = models.refreshStorageUsage(appScope)
@@ -2310,10 +2526,18 @@ class SpeechnotesViewModel(application: android.app.Application) : androidx.life
 }
 
 /** PdfText page source backed by PdfBox-Android (outline + text + geometry). */
-class PdfPageSource(private val file: File) : com.speechnotes.app.logic.PdfText.PageSource {
+class PdfPageSource(
+    private val file: File,
+    sharedDocument: com.tom_roush.pdfbox.pdmodel.PDDocument? = null,
+) : com.speechnotes.app.logic.PdfText.PageSource {
 
+    /**
+     * The document this source reads. A caller that already has one open
+     * (the chapter walk renders pages from the same document) passes it in
+     * rather than paying for a second parse of the file.
+     */
     private val document: com.tom_roush.pdfbox.pdmodel.PDDocument? =
-        runCatching { com.tom_roush.pdfbox.pdmodel.PDDocument.load(file) }.getOrNull()
+        sharedDocument ?: runCatching { com.tom_roush.pdfbox.pdmodel.PDDocument.load(file) }.getOrNull()
 
     override val pageCount: Int
         get() = runCatching { document?.numberOfPages ?: 0 }.getOrDefault(0)
